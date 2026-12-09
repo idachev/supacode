@@ -56,7 +56,7 @@ nonisolated final class FakeRemoteStream: RemoteTerminalStream, @unchecked Senda
 
     func matches(_ event: ZmxRemoteStream.Event?) -> Bool {
       switch (kind, event) {
-      case (.closed, .closed?): true
+      case (.closed, .closed?), (.closed, .sessionEnded?): true
       case (.output, .output?), (.output, .snapshot?): true
       default: false
       }

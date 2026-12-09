@@ -502,6 +502,8 @@ final class RemoteHostRouter {
         case .snapshot(let bytes), .output(let bytes):
           let messages = RemoteJSON.outputMessages(contentID: contentKey, bytes: bytes)
           await self?.deliverOutput(connID, contentID: contentID, stream: stream, messages)
+        case .sessionEnded:
+          await self?.sessionEnded(connID: connID, contentID: contentID, contentKey: contentKey, stream: stream)
         case .closed(let reason):
           await self?.streamClosed(
             connID: connID, contentID: contentID, contentKey: contentKey, stream: stream, reason: reason)
@@ -594,6 +596,19 @@ final class RemoteHostRouter {
     orphanHolds(connID: connID, contentID: contentID)
     reply(connID, RemoteDetachedMessage(contentId: contentKey, reason: reason))
     forgetAttachment(connID: connID, contentID: contentID, stream: stream)
+  }
+
+  /// The session closed the phone's stream. With its socket gone the shell
+  /// ended (`exit`; zmx unlinks the socket before it drops its clients), so the
+  /// tab closes as the protocol says. A socket still there means the daemon
+  /// dropped only this client, or a new session already took the name: the tab
+  /// stays. A stream a re-attach replaced still decides the close (a stopped
+  /// stream reports no end, so its end is real), but sends no `detached`.
+  private func sessionEnded(connID: String, contentID: UUID, contentKey: String, stream: any RemoteTerminalStream) {
+    streamClosed(connID: connID, contentID: contentID, contentKey: contentKey, stream: stream, reason: "session ended")
+    guard !streamIO.socketExists(ZmxRemoteStream.socketPath(contentID: contentID)) else { return }
+    routerLogger.info("session ended, closing tab, contentId: \(contentID)")
+    source.closeTabOfEndedSession(contentID: contentID)
   }
 
   /// Whether `stream` is still the phone's attachment to `contentID`.
@@ -1426,7 +1441,7 @@ struct RemoteResizeProbes: Sendable {
 /// The terminal stream an `attach` drives (`ZmxRemoteStream` in the app), so
 /// router tests can attach without a zmx session.
 nonisolated protocol RemoteTerminalStream: AnyObject, Sendable {
-  /// The screen, then live output, then at most one `closed`; finishes on `stop()`.
+  /// The screen, then live output, then at most one `sessionEnded` or `closed`; finishes on `stop()`.
   var events: AsyncStream<ZmxRemoteStream.Event> { get }
   func start(scrollbackRows: Int)
   /// Writes raw bytes to the PTY; false when the write failed.

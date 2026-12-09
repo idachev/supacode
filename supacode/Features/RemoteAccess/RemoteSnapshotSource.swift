@@ -195,16 +195,32 @@ final class RemoteSnapshotSource {
   /// not started yet (a worktree not opened since launch), the way selecting
   /// it from the CLI does. Returns false when no worktree lists the content.
   func wake(contentID: UUID) -> Bool {
+    guard let found = tab(containingContent: ContentID(rawValue: contentID)) else { return false }
+    terminalManager.sendLayout(found.worktreeID, .wakeTab(id: found.tabID))
+    return true
+  }
+
+  /// Closes the tab of a content whose zmx session ended (the user ran `exit`),
+  /// as the Mac closes a tab it shows when its shell ends. A tab the Mac does not
+  /// show (hibernated, or not started since launch) has no surface to notice the
+  /// end, and its next `attach` would wake it with a new shell. Does nothing when
+  /// no worktree lists the content.
+  func closeTabOfEndedSession(contentID: UUID) {
     let content = ContentID(rawValue: contentID)
+    guard let found = tab(containingContent: content) else { return }
+    terminalManager.closeTabOfEndedSession(found.tabID, contentID: content, worktreeID: found.worktreeID)
+  }
+
+  /// The worktree and tab that list a content, or nil when no worktree does.
+  private func tab(containingContent content: ContentID) -> (worktreeID: Worktree.ID, tabID: TabID)? {
     for repository in store.withState(\.repositories.repositories) {
       for worktree in repository.worktrees {
-        guard let tab = terminalManager.layoutState(for: worktree.id)?.layout.tab(containingContent: content)?.tab
-        else { continue }
-        terminalManager.sendLayout(worktree.id, .wakeTab(id: tab.id))
-        return true
+        if let tab = terminalManager.layoutState(for: worktree.id)?.layout.tab(containingContent: content)?.tab {
+          return (worktreeID: worktree.id, tabID: tab.id)
+        }
       }
     }
-    return false
+    return nil
   }
 
   /// Opens one new terminal tab (the default shell, the worktree's directory)

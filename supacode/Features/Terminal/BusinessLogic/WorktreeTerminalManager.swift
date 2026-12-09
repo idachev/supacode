@@ -1027,6 +1027,14 @@ final class WorktreeTerminalManager {
     sendLayout(worktreeID, .runtime(.titleCommitted(id: contentID, title: title)))
   }
 
+  /// Closes a tab whose zmx session already ended on its own (the shell exited).
+  /// The close's kill is local cleanup only: the end was not user-initiated, so a
+  /// remote host-side session survives.
+  func closeTabOfEndedSession(_ tabID: TabID, contentID: ContentID, worktreeID: Worktree.ID) {
+    sessionsToKillLocalOnly.insert(contentID.rawValue)
+    sendLayout(worktreeID, .closeTab(id: tabID))
+  }
+
   /// An unexpected zmx exit: probe the session, then spare, kill, or reattach.
   func handleUnexpectedZmxClose(_ view: GhosttySurfaceView, worktreeID: Worktree.ID) {
     let surfaceID = view.id
@@ -1044,10 +1052,7 @@ final class WorktreeTerminalManager {
       }
       _ = probe
       guard let session else {
-        // Session already dead; the close's kill is local cleanup. The end
-        // was not user-initiated, so a remote host-side session survives.
-        self.sessionsToKillLocalOnly.insert(surfaceID)
-        self.sendLayout(worktreeID, .closeTab(id: tabID))
+        self.closeTabOfEndedSession(tabID, contentID: ContentID(rawValue: surfaceID), worktreeID: worktreeID)
         return
       }
       if session.clients == 0 {

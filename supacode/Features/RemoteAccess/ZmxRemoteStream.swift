@@ -55,6 +55,9 @@ nonisolated final class ZmxRemoteStream: @unchecked Sendable {
     case snapshot([UInt8])
     /// Live PTY output after the snapshot, in order.
     case output([UInt8])
+    /// The daemon closed the connection: zmx unlinks the socket first, so the
+    /// shell ended (`exit`) unless the socket is still there.
+    case sessionEnded
     case closed(reason: String)
   }
 
@@ -105,8 +108,10 @@ nonisolated final class ZmxRemoteStream: @unchecked Sendable {
     socketFD.setValue(descriptor)
     let rows = UInt32(clamping: max(0, scrollbackRows))
     let capture = ZmxIPCFrameEncoder.capture(format: ZmxIPCFrameEncoder.formatVT, scrollbackRows: rows)
+    // A write that fails on an accepted connection means the daemon closed it;
+    // the router's socket check tells an ended session from a dropped client.
     guard write(capture) else {
-      finish(reason: "session closed")
+      finish(with: .sessionEnded)
       closeSocket()
       return
     }
@@ -154,8 +159,12 @@ nonisolated final class ZmxRemoteStream: @unchecked Sendable {
   }
 
   private func finish(reason: String) {
+    finish(with: .closed(reason: reason))
+  }
+
+  private func finish(with event: Event) {
     guard !stopped.value else { return }
-    continuation.yield(.closed(reason: reason))
+    continuation.yield(event)
     stop()
   }
 
@@ -234,6 +243,10 @@ nonisolated final class ZmxRemoteStream: @unchecked Sendable {
       flush()
       finish(reason: reason)
     }
+    func endSession() {
+      flush()
+      finish(with: .sessionEnded)
+    }
     func handle(_ frame: ZmxIPCFrame) {
       switch frame.tag {
       case ZmxIPCFrameEncoder.captureTag where !gotSnapshot:
@@ -255,7 +268,7 @@ nonisolated final class ZmxRemoteStream: @unchecked Sendable {
     }
     while !stopped.value {
       guard checkCapture() else {
-        end("session closed")
+        endSession()
         return
       }
       var pollFD = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
@@ -277,7 +290,7 @@ nonisolated final class ZmxRemoteStream: @unchecked Sendable {
         return
       }
       if count == 0 {
-        end("session ended")
+        endSession()
         return
       }
       let frames: [ZmxIPCFrame]

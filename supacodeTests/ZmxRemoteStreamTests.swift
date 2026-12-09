@@ -57,6 +57,11 @@ nonisolated private final class FakeZmxDaemon: @unchecked Sendable {
     _ = bytes.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
   }
 
+  /// Closes the accepted client's connection, as the daemon does when its shell exits.
+  func hangUp() {
+    Darwin.shutdown(clientFD.value, SHUT_RDWR)
+  }
+
   private func readAtLeast(descriptor: Int32, count: Int) {
     var buffer = [UInt8](repeating: 0, count: 4096)
     while received.value.count < count {
@@ -150,6 +155,30 @@ struct ZmxRemoteStreamTests {
     while live.count < 6, case .output(let bytes) = await iterator.next() { live += bytes }
     #expect(live == Array("defghi".utf8))
     stream.stop()
+  }
+
+  /// The daemon hangs up (its shell exited): the stream reports the session's end,
+  /// not a failure, so the router can close the tab.
+  @Test(.timeLimit(.minutes(1)))
+  func reportsTheDaemonHangingUpAsTheSessionsEnd() async throws {
+    let daemon = try FakeZmxDaemon()
+    daemon.serve(expectBytes: 16, reply: frame(tag: ZmxIPCFrameEncoder.captureTag, Array("SCREEN".utf8)))
+
+    let stream = ZmxRemoteStream(socketPath: daemon.path)
+    stream.start(scrollbackRows: 0)
+    var iterator = stream.events.makeAsyncIterator()
+    #expect(await iterator.next() == .snapshot(Array("SCREEN".utf8)))
+    daemon.write(frame(tag: ZmxIPCTag.output, Array("exit\r\n".utf8)))
+    daemon.hangUp()
+    var output: [UInt8] = []
+    var last = await iterator.next()
+    while case .output(let bytes) = last {
+      output += bytes
+      last = await iterator.next()
+    }
+    #expect(output == Array("exit\r\n".utf8))
+    #expect(last == .sessionEnded)
+    #expect(await iterator.next() == nil)
   }
 
   @Test func reportsAMissingSessionAsClosed() async {
