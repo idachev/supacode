@@ -326,8 +326,9 @@ shows it. It is omitted when the worktree has no terminal tab (the only kind `ta
   follows as usual.
 - host → client `{"t":"size","contentId":"…","cols":…,"rows":…}` when the Mac's grid changes.
 - host → client `{"t":"detached","contentId":"…","reason":"…"}` when the session ends or
-  the stream fails. When the user ends the shell (`exit`), the reason is `session ended` and the
-  host then closes the tab, also one the Mac does not show: it leaves the next `list`.
+  the stream fails. When the user ends the shell (`exit`) while a client is attached, the reason
+  is `session ended` and the host then closes the tab, also one the Mac does not show: it leaves
+  the next `list`. A tab the Mac shows closes on `exit` whether or not a client is attached.
 - client → host `{"t":"detach","contentId":"…"}` stops the stream of that content only. Closing the
   client WebSocket detaches everything it had.
 - `keep`: with `keep:true` the connection's other attachments stay. Without `keep` (or with

@@ -110,6 +110,29 @@ struct RemoteAccessSessionEndTests {
     #expect(phone.messages(ofType: "detached").isEmpty)
   }
 
+  /// Terminate All ends the sessions of tabs that stay: a phone attached to one sees the same
+  /// end as an `exit`, and the tab must not close.
+  @Test func aSessionTheAppEndsKeepsTheTabForEveryAttachedClient() async throws {
+    let harness = RemoteRouterHarness(clock: TestClock(), liveLayouts: true)
+    defer { harness.router.stop() }
+    let phone1 = harness.openPhone("phone-1")
+    let phone2 = harness.openPhone("phone-2")
+    let tab = harness.contents[0]
+    harness.send("phone-1", Self.attach(tab, id: 1))
+    harness.send("phone-2", Self.attach(tab, id: 1))
+    await RemoteRouterTestSupport.settle {
+      phone1.messages(ofType: "attached").count == 1 && phone2.messages(ofType: "attached").count == 1
+    }
+    harness.terminalManager.noteSessionsEndedByApp([tab])
+    harness.socketsUp.setValue(false)
+    for stream in harness.streams(of: tab) { stream.emit(.sessionEnded) }
+    await RemoteRouterTestSupport.settle {
+      phone1.messages(ofType: "detached").count == 1 && phone2.messages(ofType: "detached").count == 1
+    }
+    for _ in 0..<5 { await Task.megaYield() }
+    #expect(harness.layout?.tab(containingContent: ContentID(rawValue: tab)) != nil)
+  }
+
   /// Every connection attached to the content gets `detached`; the second close finds no tab and
   /// changes nothing else.
   @Test func everyAttachedConnectionGetsDetachedAndTheTabClosesOnce() async throws {

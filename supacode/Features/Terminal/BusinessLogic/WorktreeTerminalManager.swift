@@ -30,6 +30,10 @@ final class WorktreeTerminalManager {
   /// Sessions closing without an explicit user action; the session killer
   /// consumes an entry to spare the remote host-side session.
   private var sessionsToKillLocalOnly: Set<UUID> = []
+  /// Sessions the app itself ends while their tabs stay (Terminate All), with
+  /// when that began. A remote client sees that end exactly like an `exit`, so
+  /// within `appEndedSessionWindow` it must not close the tab.
+  private var sessionsEndedByApp: [UUID: ContinuousClock.Instant] = [:]
   /// Worktrees with a deferred activity re-assert already queued, so a burst
   /// of layout actions (a divider drag) coalesces into one pass per tick.
   private var pendingActivityReasserts: Set<Worktree.ID> = []
@@ -1031,9 +1035,24 @@ final class WorktreeTerminalManager {
   /// The close's kill is local cleanup only: the end was not user-initiated, so a
   /// remote host-side session survives.
   func closeTabOfEndedSession(_ tabID: TabID, contentID: ContentID, worktreeID: Worktree.ID) {
+    // Kept until it expires: every attached client reports the same end.
+    if let endedAt = sessionsEndedByApp[contentID.rawValue], endedAt.duration(to: .now) < Self.appEndedSessionWindow {
+      return
+    }
     sessionsToKillLocalOnly.insert(contentID.rawValue)
     sendLayout(worktreeID, .closeTab(id: tabID))
   }
+
+  /// Marks sessions the app is about to end while their tabs stay, so their end
+  /// does not close the tabs (`closeTabOfEndedSession`).
+  func noteSessionsEndedByApp(_ contentIDs: [UUID]) {
+    let now = ContinuousClock.now
+    sessionsEndedByApp = sessionsEndedByApp.filter { $0.value.duration(to: now) < Self.appEndedSessionWindow }
+    for contentID in contentIDs { sessionsEndedByApp[contentID] = now }
+  }
+
+  /// Comfortably above the quit kill budget plus its local retry (8 s).
+  static let appEndedSessionWindow: Duration = .seconds(30)
 
   /// An unexpected zmx exit: probe the session, then spare, kill, or reattach.
   func handleUnexpectedZmxClose(_ view: GhosttySurfaceView, worktreeID: Worktree.ID) {
@@ -1963,6 +1982,7 @@ final class WorktreeTerminalManager {
       host.allSurfaceIDs.map { (worktreeID: worktreeID, surfaceID: $0) }
     }
     let trackedSessionIDs = Set(trackedByWorktree.map { ZmxSessionID.make(surfaceID: $0.surfaceID) })
+    noteSessionsEndedByApp(trackedByWorktree.map(\.surfaceID))
     // "Quit and Terminate" promises nothing keeps running, so the host-side
     // sessions of remote worktrees are swept too (best-effort over SSH).
     let trackedRemoteSessions = Self.remoteSessions(in: Array(hosts.values))

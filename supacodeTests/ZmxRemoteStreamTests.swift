@@ -181,6 +181,21 @@ struct ZmxRemoteStreamTests {
     #expect(await iterator.next() == nil)
   }
 
+  /// The shell exits before the session answers `Capture`: the end is still the session's end.
+  @Test(.timeLimit(.minutes(1)))
+  func reportsAHangUpBeforeTheCaptureReplyAsTheSessionsEnd() async throws {
+    let daemon = try FakeZmxDaemon()
+    daemon.serve(expectBytes: 16, reply: [])
+
+    let stream = ZmxRemoteStream(socketPath: daemon.path)
+    stream.start(scrollbackRows: 0)
+    var iterator = stream.events.makeAsyncIterator()
+    for await count in daemon.receivedCounts where count >= 16 { break }
+    daemon.hangUp()
+    #expect(await iterator.next() == .sessionEnded)
+    #expect(await iterator.next() == nil)
+  }
+
   @Test func reportsAMissingSessionAsClosed() async {
     let stream = ZmxRemoteStream(socketPath: "/tmp/zrs-missing-\(UUID().uuidString.prefix(8)).sock")
     stream.start(scrollbackRows: 0)
