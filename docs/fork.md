@@ -464,6 +464,12 @@ list the sidebar's sections and drive any terminal tab, shell or agent. Design:
   without a confirmation on the Mac (`RemoteLayoutActions.swift`); `resize` with `hold` gives a size
   one owner and keeps it 30 s after a lost connection (`RemoteGridHolds.swift`). The router is
   `RemoteHostRouter.swift`, the Mac side `RemoteSnapshotSource.swift`.
+- **`exit` closes the tab.** A tab the Mac does not show (hibernated, or not started since launch)
+  has no Ghostty surface, and the phone reads its zmx socket directly. When the daemon closes the
+  phone's stream (`ZmxRemoteStream` `.sessionEnded`) and the socket is gone, the router closes the
+  tab through `WorktreeTerminalManager.closeTabOfEndedSession`; a tab the Mac shows closes through
+  its surface as upstream does. Sessions that Terminate All ends keep their tabs (30 s mark). An
+  `exit` in a hidden tab with no client attached is still not seen.
 - **Pinned grid.** A held size is a pinned grid: `GhosttySurfaceView.pinGrid` / `unpinGrid` hold
   exactly that grid across layout passes, window moves and a font size change, and
   `TerminalContent.pinGrid` (`Features/Terminal/Content/TabContent.swift`) keeps the pin across
