@@ -608,11 +608,11 @@ actions (`newTerminalAction`, `closeTabAction`, `splitTerminalAction`, `toggleSp
 - The protocol is shared with the host (`docs/remote-access-protocol.md`) and with the Android app:
   a protocol change goes into the client models and `RemoteClientConnection.requiredCaps` too.
 
-## Focused Pane Border And Close Flash
+## Focused Pane Border, Close Flash And Hidden-Pane Edges
 
 - **Focused pane border (РС4).** When a window shows more than one pane (a split, not zoomed), the
   focused pane gets an accent border (`Color.accentColor`). One pane, a zoomed split or a pane
-  window: no border. Ghostty's unfocused-split dim stays as it is; the border is an overlay on top.
+  window: no border (a zoomed split gets the edges toward hidden panes instead, РС7). Ghostty's unfocused-split dim stays as it is; the border is an overlay on top.
 - **Close flash (РС5).** When a close asks first ("Close Tab?"), the border of the pane it is about
   flashes: two pulses before the dialog (about 0.56 s), three more while it shows, then it stays lit
   until the dialog closes. It flashes on a single pane and on an unfocused one too. With Reduce
