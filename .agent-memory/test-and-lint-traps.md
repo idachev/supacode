@@ -61,6 +61,14 @@ paths:
   `DEVELOPER_DIR="$(./scripts/select-developer-dir.sh)" mise exec -- swiftlint lint --quiet --config .swiftlint.yml <files>`.
 - **`make check` rewrites files you did not touch**, because swift-format runs over the whole
   tree. Revert those files before you commit.
+- **swift-format breaks `RemoteClientModels.swift`.** On that file it turns the existing
+  `// MARK: - Decoding` + `private nonisolated extension KeyedDecodingContainer` into a broken
+  `nonisolated` / `extension … {` block (swiftlint then fails on `opening_brace`). Do not format
+  that file whole: restore it from git and insert your change by hand.
+- **After an Xcode update `make` stops in preflight** (license / first launch, Metal Toolchain
+  missing): the toolchain is per Xcode build, so every update needs the `sudo` commands
+  `make doctor` prints, even with nothing deleted. Until then a direct `xcodebuild test`
+  (the command above) still builds and runs the tests.
 - **swift-format needs the project config.** A plain `swift-format lint` prints many old
   warnings (line length, indentation) that are not real. Use
   `mise exec -- swift-format --in-place --configuration ./.swift-format.json <files>`, as `make format` does.
