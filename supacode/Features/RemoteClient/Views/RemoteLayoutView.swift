@@ -27,6 +27,7 @@ struct RemoteLayoutView: View {
         panes: projection.panes,
         focusedPaneID: projection.focusedPaneID,
         zoomedPaneID: group.zoomedPaneID,
+        zoomedPaneEdges: group.zoomedPaneID.map { PaneHighlight.hiddenPaneEdges(group.tree.steps(toPane: $0)) } ?? [],
         isSplit: projection.isActiveGroupSplit,
         showsPaneStrips: projection.mode != "splitPerTab",
         busyRequests: store.busyRequests,
@@ -105,6 +106,8 @@ private struct RemoteLayoutContext {
   /// The active group's focused pane (its zoomed pane when zoomed).
   let focusedPaneID: String?
   let zoomedPaneID: String?
+  /// The edges of the zoomed pane behind which the group's other panes wait.
+  let zoomedPaneEdges: Edge.Set
   /// The active group's tree has more than one pane.
   let isSplit: Bool
   /// `tabsPerSplit`: each pane draws its own strip.
@@ -125,6 +128,13 @@ private struct RemoteLayoutContext {
   /// РС4: the focused pane of a view of several panes carries the accent border.
   func showsFocusBorder(_ paneID: String) -> Bool {
     PaneHighlight.showsFocusBorder(isFocused: focusedPaneID == paneID, isSplit: isSplit, isZoomed: zoomedPaneID != nil)
+  }
+
+  func highlightBorder(_ paneID: String) -> PaneHighlightBorder {
+    PaneHighlightBorder(
+      showsFocusBorder: showsFocusBorder(paneID),
+      flashID: closeFlashID(paneID),
+      hiddenPaneEdges: zoomedPaneID == paneID ? zoomedPaneEdges : [])
   }
 
   /// РС5: the id of the pending Close Tab confirmation this pane is the target of.
@@ -205,9 +215,7 @@ private struct RemotePaneLeafView: View {
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      .overlay {
-        PaneHighlightBorder(showsFocusBorder: context.showsFocusBorder(paneID), flashID: context.closeFlashID(paneID))
-      }
+      .overlay { context.highlightBorder(paneID) }
     } else {
       // The projection keeps tree and panes in step; this only shows if that slips.
       ContentUnavailableView("This pane is unavailable", systemImage: "rectangle.dashed")

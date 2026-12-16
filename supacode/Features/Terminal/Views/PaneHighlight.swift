@@ -31,6 +31,33 @@ nonisolated enum PaneHighlight {
     isFocused && isSplit && !isZoomed
   }
 
+  /// A split on the way from the root to a zoomed pane whose other side holds a pane the zoom hides.
+  nonisolated struct HiddenPaneStep: Equatable, Sendable {
+    let axis: SplitDirection
+    /// The zoomed pane is on the split's left (horizontal) or top (vertical) side.
+    let isLeading: Bool
+  }
+
+  /// The edges of a zoomed pane behind which other panes of its tab wait: the hidden side of
+  /// every split around it.
+  static func hiddenPaneEdges(_ steps: [HiddenPaneStep]) -> Edge.Set {
+    steps.reduce(into: Edge.Set()) { edges, step in
+      switch (step.axis, step.isLeading) {
+      case (.horizontal, true): edges.insert(.trailing)
+      case (.horizontal, false): edges.insert(.leading)
+      case (.vertical, true): edges.insert(.bottom)
+      case (.vertical, false): edges.insert(.top)
+      }
+    }
+  }
+
+  /// The line on an edge toward hidden panes: thinner and fainter than the focus border.
+  static let hiddenPaneEdgeWidth: CGFloat = 1.5
+  static let hiddenPaneEdgeOpacity: Double = 0.55
+  /// The soft glow from that line into the pane.
+  static let hiddenPaneGlowDepth: CGFloat = 12
+  static let hiddenPaneGlowOpacity: Double = 0.22
+
   /// РС5: the flash, lit first. With Reduce Motion there is no pulse: the border just stays lit
   /// while the dialog is up.
   static func flashSteps(reduceMotion: Bool) -> [FlashStep] {
@@ -81,14 +108,36 @@ nonisolated enum PaneHighlight {
   }
 }
 
+nonisolated extension SplitTree {
+  /// The splits around the zoomed leaf whose other side holds a leaf that `isCounted` accepts;
+  /// empty when nothing is zoomed.
+  func zoomedPaneSteps(counting isCounted: (Leaf) -> Bool) -> [PaneHighlight.HiddenPaneStep] {
+    guard let root, let zoomed, case .leaf = zoomed, let path = root.path(to: zoomed) else { return [] }
+    var steps: [PaneHighlight.HiddenPaneStep] = []
+    var node = root
+    for component in path.path {
+      guard case .split(let split) = node else { break }
+      let isLeading = component == .left
+      let (inside, outside) = isLeading ? (split.left, split.right) : (split.right, split.left)
+      if outside.leaves().contains(where: isCounted) {
+        steps.append(.init(axis: split.direction, isLeading: isLeading))
+      }
+      node = inside
+    }
+    return steps
+  }
+}
+
 /// The accent border a pane draws over itself: steady on the focused pane of a split (РС4),
 /// pulsing while a close confirmation targets the pane (РС5); the flash wins over the steady
-/// border, so a focused pane still visibly flashes. An overlay only: the pane's size, and so a
-/// terminal's grid, never changes.
+/// border, so a focused pane still visibly flashes. A zoomed pane instead marks the edges behind
+/// which its tab's other panes wait. An overlay only: the pane's size, and so a terminal's grid,
+/// never changes.
 struct PaneHighlightBorder: View {
   let showsFocusBorder: Bool
   /// The id of the pending close confirmation this pane is the target of.
   let flashID: UUID?
+  var hiddenPaneEdges: Edge.Set = []
 
   @State private var isFlashLit = true
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -103,6 +152,10 @@ struct PaneHighlightBorder: View {
       } else if showsFocusBorder {
         Rectangle()
           .strokeBorder(Color.accentColor, lineWidth: PaneHighlight.focusBorderWidth)
+      } else {
+        ForEach(Edge.allCases.filter { hiddenPaneEdges.contains(Edge.Set($0)) }, id: \.self) { edge in
+          HiddenPaneEdge(edge: edge)
+        }
       }
     }
     .allowsHitTesting(false)
@@ -116,6 +169,59 @@ struct PaneHighlightBorder: View {
       do { try await Task.sleep(for: step.duration) } catch { return }
     }
     withAnimation(.easeInOut(duration: PaneHighlight.pulseFade)) { isFlashLit = true }
+  }
+}
+
+/// One edge of a zoomed pane toward hidden panes: a faint accent line with a glow that fades
+/// into the pane.
+private struct HiddenPaneEdge: View {
+  let edge: Edge
+
+  var body: some View {
+    let isVertical = edge == .leading || edge == .trailing
+    ZStack(alignment: alignment) {
+      LinearGradient(
+        colors: [Color.accentColor.opacity(PaneHighlight.hiddenPaneGlowOpacity), Color.accentColor.opacity(0)],
+        startPoint: outer,
+        endPoint: inner)
+      Color.accentColor
+        .opacity(PaneHighlight.hiddenPaneEdgeOpacity)
+        .frame(
+          width: isVertical ? PaneHighlight.hiddenPaneEdgeWidth : nil,
+          height: isVertical ? nil : PaneHighlight.hiddenPaneEdgeWidth)
+    }
+    .frame(
+      width: isVertical ? PaneHighlight.hiddenPaneGlowDepth : nil,
+      height: isVertical ? nil : PaneHighlight.hiddenPaneGlowDepth
+    )
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+  }
+
+  private var alignment: Alignment {
+    switch edge {
+    case .top: .top
+    case .bottom: .bottom
+    case .leading: .leading
+    case .trailing: .trailing
+    }
+  }
+
+  private var outer: UnitPoint {
+    switch edge {
+    case .top: .top
+    case .bottom: .bottom
+    case .leading: .leading
+    case .trailing: .trailing
+    }
+  }
+
+  private var inner: UnitPoint {
+    switch edge {
+    case .top: .bottom
+    case .bottom: .top
+    case .leading: .trailing
+    case .trailing: .leading
+    }
   }
 }
 

@@ -42,6 +42,33 @@ nonisolated indirect enum RemoteClientLayoutNode: Decodable, Equatable, Sendable
   case split(direction: String, ratio: Double, left: RemoteClientLayoutNode, right: RemoteClientLayoutNode)
 }
 
+nonisolated extension RemoteClientLayoutNode {
+  /// The splits from this node down to `paneID`, each with the side the pane is on; empty when
+  /// the pane is not in this tree.
+  func steps(toPane paneID: String) -> [PaneHighlight.HiddenPaneStep] {
+    switch self {
+    case .pane:
+      return []
+    case .split(let direction, _, let left, let right):
+      let axis = SplitDirection(rawValue: direction) ?? .horizontal
+      if left.contains(paneID) {
+        return [.init(axis: axis, isLeading: true)] + left.steps(toPane: paneID)
+      }
+      if right.contains(paneID) {
+        return [.init(axis: axis, isLeading: false)] + right.steps(toPane: paneID)
+      }
+      return []
+    }
+  }
+
+  private func contains(_ paneID: String) -> Bool {
+    switch self {
+    case .pane(let id): id == paneID
+    case .split(_, _, let left, let right): left.contains(paneID) || right.contains(paneID)
+    }
+  }
+}
+
 nonisolated struct RemoteClientLayoutGroup: Decodable, Equatable, Sendable, Identifiable {
   let id: String
   var focusedPaneId: String?

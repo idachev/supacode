@@ -368,6 +368,17 @@ struct PaneStripView: View {
       isZoomed: store.layout.tree.zoomed != nil)
   }
 
+  /// The edges of the zoomed pane behind which its tab's other panes wait; a windowed pane's
+  /// placeholder is no company, by the same count as the dim.
+  private var hiddenPaneEdges: Edge.Set {
+    guard context == .embedded, isZoomed else { return [] }
+    return PaneHighlight.hiddenPaneEdges(store.layout.tree.zoomedPaneSteps { !windowedPaneIDs.contains($0) })
+  }
+
+  private var highlightBorder: PaneHighlightBorder {
+    PaneHighlightBorder(showsFocusBorder: showsFocusBorder, flashID: closeFlashID, hiddenPaneEdges: hiddenPaneEdges)
+  }
+
   /// Fork (РС5): the pending close confirmation this pane is the target of; its border flashes.
   /// Embedded only: a pane window presents its own confirmation without the hold.
   private var closeFlashID: UUID? {
@@ -444,7 +455,7 @@ struct PaneStripView: View {
         }
       }
     }
-    .overlay { PaneHighlightBorder(showsFocusBorder: showsFocusBorder, flashID: closeFlashID) }
+    .overlay { highlightBorder }
   }
 }
 

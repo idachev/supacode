@@ -623,12 +623,20 @@ actions (`newTerminalAction`, `closeTabAction`, `splitTerminalAction`, `toggleSp
   terminal (⌘W pressed again is swallowed too). It runs only during the hold (and until the
   swallowed keys' releases arrive) and never touches another window's keys
   (`PaneHighlight.HoldKeyFilter`). With Reduce Motion there is no hold, so nothing is swallowed.
+- **Edges toward hidden panes (РС7).** A zoomed pane whose tab has other panes marks the edges
+  behind which they wait: a faint accent line (1.5 pt, 55 %) with a 12 pt glow that fades into the
+  pane, on every side where a split around the pane hides company (a | (b / c) zoomed on `b`: left
+  and bottom). A side of only windowed panes gets no edge in the main window; the Remote Mac window
+  counts every pane of the tree it receives. The flash wins over the edges; the focus border never
+  meets them (it shows only when nothing is zoomed). View-only, an overlay like the border.
 - **Both windows.** The main window reads `LayoutFeature.State.alertPaneID` and the alert's id; the
   Remote Mac window reads the pending Close Tab alert (`RemoteClientFeature.State.closeFlash`). Both
   are view-only: no reducer state or action is added, so `LayoutFeature` stays topology only. A pane
   window presents its own confirmation at once, without a flash.
 - **Fork-only code.** `supacode/Features/Terminal/Views/PaneHighlight.swift` (the rule, the flash
-  schedule, the hold's key filter, `PaneHighlightBorder` and `paneCloseConfirmationAlert`) and
+  schedule, the hold's key filter, the hidden-pane edges with the `SplitTree` walker,
+  `PaneHighlightBorder` and `paneCloseConfirmationAlert`), the remote tree's walker
+  (`RemoteClientLayoutNode.steps(toPane:)` in `RemoteClientModels.swift`) and
   `supacode/Features/RemoteClient/RemoteClientFeature+CloseFlash.swift`. Tests: `PaneHighlightTests`
   and the "Close confirmation flash" cases of `RemoteClientLayoutTests`.
 
@@ -636,7 +644,7 @@ actions (`newTerminalAction`, `closeTabAction`, `splitTerminalAction`, `toggleSp
 
 | File | Change | Why |
 | --- | --- | --- |
-| `supacode/Features/Terminal/Views/LayoutContentView.swift` | `PaneStripView` gets `showsFocusBorder` and `closeFlashID` and one `.overlay { PaneHighlightBorder(…) }` on its stack. `isDimmed` is unchanged. | The border and the flash on each pane |
+| `supacode/Features/Terminal/Views/LayoutContentView.swift` | `PaneStripView` gets `showsFocusBorder`, `closeFlashID`, `hiddenPaneEdges` and `highlightBorder` (the `PaneHighlightBorder` built from them) and one `.overlay { highlightBorder }` on its stack. `isDimmed` is unchanged. | The border, the flash and the edges toward hidden panes on each pane |
 | `supacode/Features/Terminal/Views/WorktreeLayoutView.swift` | `LayoutAlertHost` presents with `.paneCloseConfirmationAlert(…, heldAlertID:)` instead of `.alert(…)`; `heldAlertID` is the alert's id while its pane is on screen. | The dialog waits for the first pulses |
 
 ### Keeping It On Upstream Merges
