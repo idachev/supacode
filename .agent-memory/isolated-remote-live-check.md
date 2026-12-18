@@ -1,8 +1,9 @@
 ---
 name: isolated-remote-live-check
-description: Read before a live check of a remote-access host change: how to run it against a second Supacode without the relay, and two facts that surprised.
+description: Read before a live check of the remote host or the Remote Mac window: how to run a second Supacode apart from the real one, and facts that surprised.
 paths:
   - "supacode/Features/RemoteAccess/**"
+  - "supacode/Features/RemoteClient/**"
 ---
 
 # Live check of the remote host without the relay
@@ -16,6 +17,17 @@ test Mac shows up in the phone's list for 30 days:
 - Find its port with `lsof -nP -a -p <pid> -iTCP -sTCP:LISTEN` and connect to
   `wss://127.0.0.1:<port>/lan` with that key (certificate check off). `tab.new`, `attach` and `input`
   then drive real `claude` and `codex` sessions.
+
+**Give the copy its own bundle id first** (recipe in `docs/fork.md`, "How to verify").
+`CFFIXED_USER_HOME` does not isolate `UserDefaults`, where the sidebar order and pins live
+(`SidebarKey`). **Why:** on 2026-12-18 test copies wrote into the owner's real domain; only his running
+app, which wrote its own state back, kept his sidebar order.
+
+The Remote Mac window needs a relay, and a local one is enough: `wrangler dev` in a folder with a copy
+of `wrangler.example.jsonc` (`main` as an absolute path, `compatibility_date` no newer than the installed
+`workerd`) and `.dev.vars` with `HOST_KEY_SHA256` and `CLIENT_KEY_SHA256`. The host's `relayURL` is
+`ws://127.0.0.1:<port>/host`, the client's key file `http://127.0.0.1:<port>/<key>`. Use two app copies,
+the host with `SUPACODE_REMOTE_HOST_ID`.
 
 Two facts from the `image.paste` work (2026-12-18):
 

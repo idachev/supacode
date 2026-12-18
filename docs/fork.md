@@ -499,6 +499,9 @@ titles, and `OUT-TEXT` prints terminal text.
 An isolated second Supacode for tests needs
 `CFFIXED_USER_HOME=<dir>` and `ZMX_DIR=<short dir>`; `HOME` alone is ignored by Foundation, and
 without both the second instance shares `~/.supacode` state and zmx sessions with the real app.
+They do not isolate `UserDefaults`: the sidebar order, pins, the last Remote Mac and window frames are
+still the real app's. Run a copy of the app with its own bundle id (`PlistBuddy -c "Set
+:CFBundleIdentifier test.<name>"`, then `codesign --force --deep -s -`), and delete that domain after.
 Only the installed app hosts remote access; a build run from DerivedData needs
 `SUPACODE_REMOTE_ACCESS=1` (and then takes the relay's host slot from the installed app), plus
 `SUPACODE_REMOTE_HOST_ID=<id>` to get its own slot. Two traps when it is started from a Supacode
@@ -564,7 +567,7 @@ Mac from Supacode".
 - **Sidebar edits.** Groups, the order of repositories and worktrees, and pins are the host's: the
   window sends a `RemoteSidebarEdit` (`Features/RemoteAccess/RemoteSidebarEdit.swift`, one
   definition of the wire format for both ends) and the host runs the actions its own sidebar sends
-  (`RemoteSidebarEditPlan`), after checks, because those actions drop a bad edit silently. The
+  (`RemoteSidebarEditPlan.swift`), after checks, because those actions drop a bad edit silently. The
   window's drag rules (`RemoteSidebarModel.sectionMove`) follow `SidebarStructure.nativeGroupDrop` and
   `nativeRepositoryDrop`: change them together. Only a group's collapsed state is the window's own.
 - **The size follows the window.** The local surface always shows the remote grid, pinned with
