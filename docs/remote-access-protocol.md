@@ -325,6 +325,9 @@ shows it. It is omitted when the worktree has no terminal tab (the only kind `ta
   live PTY output in order. When the session does not return its screen within about 3 s
   (a just-started tab), the first `out` is the output seen so far instead, and live output
   follows as usual.
+- Pictures a program draws with the kitty graphics protocol (Claude Code's image previews: Unicode
+  placeholder cells, `U+10EEEE`) arrive only in live output. The current screen carries the cells but
+  not the picture, so a client keeps the pictures it has seen and shows a stand-in for the others.
 - host → client `{"t":"size","contentId":"…","cols":…,"rows":…}` when the Mac's grid changes.
 - host → client `{"t":"detached","contentId":"…","reason":"…"}` when the session ends or
   the stream fails. When the user ends the shell (`exit`) while a client is attached, the reason

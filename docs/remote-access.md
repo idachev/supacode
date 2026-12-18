@@ -198,6 +198,9 @@ everyone, also delete the Worker (`npx wrangler delete --profile personal`).
   DerivedData or an agent's test copy stays off, unless started with `SUPACODE_REMOTE_ACCESS=1`;
   `SUPACODE_REMOTE_ACCESS=0` turns the installed app off for one launch.
 - **Suggestions** run `claude -p` only on the Mac and only for an authenticated phone.
+- **Images** a client sends are checked (PNG, JPEG, GIF or WebP, at most 2 MiB), named by the Mac and
+  kept for 7 days in `~/Library/Caches/app.supabit.supacode/remote-images`, readable by you only. The
+  relay passes them through and stores nothing. Delete the directory at any time to drop them.
 
 ## LAN shortcut
 
@@ -337,6 +340,9 @@ receive the reminder and the tab it belongs to.
   `node scripts/gen-keys.mjs` (run from `remote-relay/`) and set the secrets again.
 - **`403` on connect**: the IP is blocked for an hour after 5 failed keys. Wait, or connect from
   another network.
+- **An image stays a path in the prompt** instead of `[Image #N]`: the agent was still starting, or the
+  program does not take pasted images. Delete the path and send the image again.
+- **No image button**: the Mac runs a Supacode without `image.paste`. Update it and restart it.
 - **A second Supacode for tests** needs `CFFIXED_USER_HOME=<dir>` and `ZMX_DIR=<short dir>`
   (Foundation ignores `HOME`); otherwise it shares `~/.supacode` state and zmx sessions with the
   real app. It connects to the relay only with `SUPACODE_REMOTE_ACCESS=1`, and then it takes the
