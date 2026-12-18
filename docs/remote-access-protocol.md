@@ -362,8 +362,9 @@ Claude Code and Codex turn into `[Image #N]` in their prompt. It never sends Ent
 - The image is PNG, JPEG, GIF or WebP, recognised by its first bytes (no name or type is sent), and
   at most 2 MiB (2,097,152 bytes) before base64.
 - The terminal must be attached on this connection, as for `input`.
-- Where the tab lists at least one agent (`list`'s `tabs[].agents`), the path is sent as a bracketed
-  paste. In any other terminal it is typed as plain text, like a file dropped on the Mac's terminal.
+- The path is sent as a bracketed paste when the program in the terminal has turned that mode on
+  (DECSET 2004; Claude Code, Codex and zsh do), and as plain text otherwise. Right after `attached`,
+  before the first `out`, the mode is not known yet and the host goes by whether the tab lists an agent.
 - Order: the host handles an image and the connection's other messages in the order they arrive, so
   an `input` sent after an `image.paste` reaches the terminal after it.
 - The Mac deletes received images after 7 days.

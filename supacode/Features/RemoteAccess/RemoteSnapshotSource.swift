@@ -174,11 +174,17 @@ final class RemoteSnapshotSource {
     return chrome?.isReadOnly ?? false
   }
 
-  /// The tab's chrome lists at least one agent (`TerminalTabChrome.agents`,
-  /// what `list` sends as `tabs[].agents`), whatever its activity.
+  /// The tab's chrome lists at least one agent (`TerminalTabChrome.agents`),
+  /// whatever its activity.
   func hasAgent(contentID: UUID) -> Bool {
     let chrome = self.content(ContentID(rawValue: contentID))?.chrome as? TerminalTabChrome
     return chrome?.agents.isEmpty == false
+  }
+
+  /// Whether `list` shows an agent in this tab: one its hooks reported, or one
+  /// recognised from its waiting screen (`agentInputReminders`).
+  func listsAgent(contentID: UUID) -> Bool {
+    hasAgent(contentID: contentID) || terminalManager.agentInputReminders.ready[contentID] != nil
   }
 
   /// Whether any worktree currently lists this content as a tab.
@@ -209,6 +215,15 @@ final class RemoteSnapshotSource {
     let content = ContentID(rawValue: contentID)
     guard let found = tab(containingContent: content) else { return }
     terminalManager.closeTabOfEndedSession(found.tabID, contentID: content, worktreeID: found.worktreeID)
+  }
+
+  /// Whether the content is a tab of an ssh worktree: its shell runs on that
+  /// host and does not see this Mac's files.
+  func isOnSSHHost(contentID: UUID) -> Bool {
+    guard let worktreeID = tab(containingContent: ContentID(rawValue: contentID))?.worktreeID else { return false }
+    return store.withState(\.repositories.repositories).contains { repository in
+      repository.worktrees[id: worktreeID]?.host != nil
+    }
   }
 
   /// The worktree and tab that list a content, or nil when no worktree does.

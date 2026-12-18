@@ -7,8 +7,7 @@ Contract for the Mac host, the protocol doc, the Android client and the web clie
 
 Owner: „искам да мога да пращам картинки от тел клиента към terminal с agent“, working as if he had
 pasted them. An image picked or pasted on the phone (or in the web client) shows up in the agent's
-prompt as `[Image #N]`, as if it had been pasted on the Mac. Enter is never sent: the owner adds
-text and sends it himself.
+prompt as `[Image #N]`, as if it had been pasted on the Mac. The host never sends Enter for an image.
 
 ## Decisions
 
@@ -17,6 +16,9 @@ Said by the owner:
 - ОП1: the image travels over the existing WebSocket (relay or LAN), not through an R2 bucket.
 - КА1: a gallery button, **and** pasting an image straight into the input field (his words, typos
   corrected: „нека да може и да пейстна картинка в инпут полето направо“).
+- КА6 (changed by the owner later the same day): in "live keys" mode the image goes to the terminal
+  at once; otherwise it waits in the input field as a thumbnail and nothing is sent until the owner
+  sends everything.
 - КА3: both the Android and the web client, done by a new session in `supacode-remote`.
 
 Proposed to the owner in the same message and not corrected:
@@ -29,7 +31,7 @@ Left out, explained to the owner after he asked what it meant: КА2, "Share →
 another app.
 
 Builder's calls, from the checks below: one frame per image (no parts), 2 MiB limit, the caches
-directory, and bracketed paste only where an agent runs.
+directory, and bracketed paste only where the program asked for it.
 
 ## Approaches
 
@@ -51,6 +53,9 @@ later without changing how the image reaches the terminal.
 - The same path without the markers stayed text in Claude Code in both tries and in Codex in one of
   two. So the markers are needed.
 - One Codex paste during its startup stayed text. The host cannot detect that.
+- Live, in an isolated Supacode: Codex is not listed as an agent before its first prompt, so a rule
+  "bracketed paste where the tab lists an agent" left its image as text. The zmx screen snapshot
+  carries `ESC[?2004h` for Claude Code, Codex and zsh, so the host can follow the mode itself.
 - Frame limits on the path: 32 MiB at the relay and on the host's sockets, 4 MiB from the browser to
   the web client's local server (`web/src/http-server.mjs`).
 - `~/.config/supacode` can be a symlink into a settings repository (it is on the owner's Mac), so
@@ -66,8 +71,9 @@ The wire contract is `docs/remote-access-protocol.md`, "image.paste". The host:
    directory 0700, file 0600. The name and extension are the host's; nothing in the path comes from
    the client.
 3. Writes the escaped path to the terminal through the attachment's stream: inside bracketed paste
-   when the tab lists an agent, as plain text otherwise (a program that did not ask for bracketed
-   paste would show the markers as garbage).
+   when the program turned that mode on, as plain text otherwise (a program that did not ask for it
+   would show the markers as garbage). The mode is followed from the attachment's output; before the
+   first screen, whether the tab lists an agent decides.
 4. Answers. If the terminal write fails, the saved file is deleted.
 
 Images older than 7 days are deleted at host start and on every save, only files with a name the
@@ -75,6 +81,8 @@ host makes. The whole request runs synchronously on the main actor, as `input` d
 image ahead of an `input` that follows it.
 
 The clients reduce and re-encode the image before sending, which also drops its location metadata.
+When the owner sends a field that holds images, the client sends the images one at a time, then the
+text, then Enter. If an image fails, the text and Enter are not sent and stay in the field.
 
 ## Non-goals
 
@@ -89,7 +97,8 @@ new `RemoteImagePaste.swift` (format, store, terminal bytes, errors), `RemoteSna
 
 Inputs most likely to break it, each pinned by a test in `RemoteAccessImagePasteTests`:
 
-1. A tab with an agent gets exactly `ESC[200~<escaped path>ESC[201~`; one without gets the path only.
+1. A program with bracketed paste on gets exactly `ESC[200~<escaped path>ESC[201~`; one with it off
+   gets the path only, also when the mode change is cut between two output chunks.
 2. Bytes that are not one of the four formats, or over 2 MiB: `image_invalid`, nothing saved or typed.
 3. A terminal that is not attached, is read-only or belongs to an ssh worktree: `image_unavailable`.
 4. A caches path with a space: escaped in the terminal, unescaped on disk.

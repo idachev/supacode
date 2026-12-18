@@ -6,7 +6,7 @@ import SupacodeSettingsShared
 nonisolated private let routerLogger = SupaLogger("RemoteAccess")
 
 /// Answers the phones behind the relay: `hello`, `list`, `watch`, terminal
-/// `attach` / `detach` / `input` / `resize`, `tab.new`, `worktree.new`,
+/// `attach` / `detach` / `input` / `image.paste` / `resize`, `tab.new`, `worktree.new`,
 /// `worktree.delete`, `worktrees.refresh` and `suggest`
 /// (`docs/remote-access-protocol.md`). One instance per app, started at launch
 /// when `~/.config/supacode/remote-access.json` enables it.
@@ -45,6 +45,15 @@ final class RemoteHostRouter {
     let stream: any RemoteTerminalStream
     let pump: Task<Void, Never>
     let sizeWatch: Task<Void, Never>
+    /// Whether the program in the terminal asked for bracketed paste; nil until its first screen.
+    var bracketedPaste: Bool?
+  }
+
+  /// One chunk of terminal output, ready to send.
+  private nonisolated struct OutputBatch: Sendable {
+    let messages: [String]
+    /// The program's bracketed paste mode after this chunk.
+    let bracketedPaste: Bool
   }
 
   private let source: RemoteSnapshotSource
@@ -99,6 +108,8 @@ final class RemoteHostRouter {
   /// How `attach` reaches zmx: the stream, the socket check and the PTY size
   /// read (`RemoteStreamIO.live`); router tests pass fakes.
   private let streamIO: RemoteStreamIO
+  /// Where `image.paste` saves the images it pastes.
+  private let imageStore: RemoteImageStore
   /// The missing-hardware-UUID warning goes out once per process, not per start.
   private static var warnedMissingHostID = false
 
@@ -108,7 +119,8 @@ final class RemoteHostRouter {
     hostID: String?,
     appLabel: String? = RemoteHelloMessage.currentAppLabel(),
     clock: any Clock<Duration> = ContinuousClock(),
-    streamIO: RemoteStreamIO = .live
+    streamIO: RemoteStreamIO = .live,
+    imageStore: RemoteImageStore = .live
   ) {
     self.source = source
     self.hostName = hostName
@@ -116,6 +128,7 @@ final class RemoteHostRouter {
     self.appLabel = appLabel
     self.clock = clock
     self.streamIO = streamIO
+    self.imageStore = imageStore
   }
 
   nonisolated deinit {}
@@ -171,6 +184,7 @@ final class RemoteHostRouter {
     )
     router.connection = connection
     connection.start()
+    Task.detached(priority: .utility) { RemoteImageStore.live.deleteExpired() }
     // The relay URL is private (docs/remote-access.md); never log it.
     routerLogger.info("Remote access host started")
     if config.lan, let clientKey = RemoteAccessConfig.loadClientKey() {
@@ -313,8 +327,8 @@ final class RemoteHostRouter {
       attach(connID: connID, message: message)
     case "detach":
       detachRequested(connID: connID, message: message)
-    case "input":
-      input(connID: connID, message: message)
+    case "input", "image.paste":
+      terminalInput(connID: connID, message: message)
     case "suggest":
       suggest(connID: connID, message: message)
     case "worktree.new", "worktree.delete", "worktrees.refresh":
@@ -497,11 +511,14 @@ final class RemoteHostRouter {
     // Off the main actor: base64 and framing of every PTY chunk happen here,
     // and the main actor only hands finished frames to the socket, in order.
     let pump = Task.detached { [weak self] in
+      var pasteMode = BracketedPasteMode()
       for await event in stream.events {
         switch event {
         case .snapshot(let bytes), .output(let bytes):
-          let messages = RemoteJSON.outputMessages(contentID: contentKey, bytes: bytes)
-          await self?.deliverOutput(connID, contentID: contentID, stream: stream, messages)
+          pasteMode.follow(event)
+          let batch = OutputBatch(
+            messages: RemoteJSON.outputMessages(contentID: contentKey, bytes: bytes), bracketedPaste: pasteMode.isOn)
+          await self?.deliverOutput(connID, contentID: contentID, stream: stream, batch)
         case .sessionEnded:
           await self?.sessionEnded(connID: connID, contentID: contentID, contentKey: contentKey, stream: stream)
         case .closed(let reason):
@@ -571,10 +588,12 @@ final class RemoteHostRouter {
   /// replaced or ended that stream meanwhile: an old stream's buffered `out`
   /// must not follow the new attachment's `attached`.
   private func deliverOutput(
-    _ connID: String, contentID: UUID, stream: any RemoteTerminalStream, _ messages: [String]
+    _ connID: String, contentID: UUID, stream: any RemoteTerminalStream, _ batch: OutputBatch
   ) {
-    guard isCurrent(connID: connID, contentID: contentID, stream: stream) else { return }
-    deliver(connID, messages)
+    // An empty first screen says nothing about the program's modes.
+    guard !batch.messages.isEmpty, isCurrent(connID: connID, contentID: contentID, stream: stream) else { return }
+    clients[connID]?[contentID]?.bracketedPaste = batch.bracketedPaste
+    deliver(connID, batch.messages)
   }
 
   /// Hands finished JSON messages to the phone's transport, in order.
@@ -681,6 +700,15 @@ final class RemoteHostRouter {
     sentGrids[connID]?[contentID] = nil
   }
 
+  /// The messages that type into an attached terminal.
+  private func terminalInput(connID: String, message: RemoteInboundMessage) {
+    if message.t == "image.paste" {
+      pasteImage(connID: connID, message: message)
+    } else {
+      input(connID: connID, message: message)
+    }
+  }
+
   private func input(connID: String, message: RemoteInboundMessage) {
     guard let raw = message.contentId, let contentID = UUID(uuidString: raw),
       let attachment = clients[connID]?[contentID]
@@ -699,6 +727,41 @@ final class RemoteHostRouter {
     if !attachment.stream.send(Array(data)) {
       replyError(connID, id: message.id, "terminal input failed")
     }
+  }
+
+  /// Saves the image and types its path into the attached terminal. Runs
+  /// synchronously, as `input` does, so an `input` sent after the image is
+  /// typed after it.
+  private func pasteImage(connID: String, message: RemoteInboundMessage) {
+    do throws(RemoteImagePasteRejection) {
+      let contentID = try typeImagePath(connID: connID, message: message)
+      reply(connID, RemoteImagePasteMessage(id: message.id, contentId: message.contentId ?? ""))
+      routerLogger.info("image.paste typed, contentId: \(contentID), connId: \(connID)")
+    } catch {
+      routerLogger.warning("image.paste refused, code: \(error.code), connId: \(connID), reason: '\(error.message)'")
+      reply(
+        connID,
+        RemoteErrorMessage(id: message.id, message: error.message, code: error.code, contentId: message.contentId))
+    }
+  }
+
+  private func typeImagePath(
+    connID: String, message: RemoteInboundMessage
+  ) throws(RemoteImagePasteRejection) -> UUID {
+    guard let contentID = message.contentId.flatMap(UUID.init(uuidString:)) else { throw .missingContent }
+    guard let attachment = clients[connID]?[contentID] else { throw .notAttached }
+    guard !source.isReadOnly(contentID: contentID) else { throw .readOnly }
+    guard !source.isOnSSHHost(contentID: contentID) else { throw .sshWorktree }
+    let image = try RemotePastedImage(base64: message.b64)
+    imageStore.deleteExpired()
+    let file = try imageStore.save(image)
+    let bracketed = attachment.bracketedPaste ?? source.listsAgent(contentID: contentID)
+    let typed = RemoteImagePasteInput.bytes(for: file, bracketed: bracketed)
+    guard attachment.stream.send(typed) else {
+      imageStore.delete(file)
+      throw .inputFailed
+    }
+    return contentID
   }
 
   /// Sets the attached terminal's grid to the client's size and answers with

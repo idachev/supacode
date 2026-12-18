@@ -3,6 +3,7 @@ import ComposableArchitecture
 import ConcurrencyExtras
 import Foundation
 import IdentifiedCollections
+import SupacodeSettingsShared
 
 @testable import supacode
 
@@ -195,13 +196,19 @@ final class RemoteRouterHarness {
   /// `liveLayouts`: the store runs `TerminalsFeature` (inert contents, no
   /// session kills), so layout actions the router sends really change the
   /// layout; otherwise the reducer is a no-op and the layout never changes.
-  init(clock: TestClock<Duration>, tabs: Int = 2, liveLayouts: Bool = false, socketsUp: Bool = true) {
+  /// `host`: the worktree lives on this ssh host. `imageStore`: where
+  /// `image.paste` saves; a test that pastes hands in its own directory.
+  init(
+    clock: TestClock<Duration>, tabs: Int = 2, liveLayouts: Bool = false, socketsUp: Bool = true,
+    host: RemoteHost? = nil,
+    imageStore: RemoteImageStore = RemoteImageStore(directory: URL(filePath: "/dev/null/remote-images"))
+  ) {
     self.socketsUp = LockIsolated(socketsUp)
     let contents = (0..<tabs).map { _ in UUID() }
     self.contents = contents
     let worktree = Worktree(
       id: worktreeID, name: "repo", detail: "detail", workingDirectory: URL(fileURLWithPath: "/tmp/repo"),
-      repositoryRootURL: URL(fileURLWithPath: "/tmp/repo"))
+      repositoryRootURL: URL(fileURLWithPath: "/tmp/repo"), host: host)
     let repository = Repository(
       id: "/tmp/repo", rootURL: URL(fileURLWithPath: "/tmp/repo"), name: "repo",
       worktrees: IdentifiedArray(uniqueElements: [worktree]))
@@ -241,7 +248,7 @@ final class RemoteRouterHarness {
     router = RemoteHostRouter(
       source: RemoteSnapshotSource(
         store: store, terminalManager: terminalManager, content: { terminals.byID[$0] }),
-      hostName: "Mac", hostID: nil, appLabel: nil, clock: clock, streamIO: streamIO)
+      hostName: "Mac", hostID: nil, appLabel: nil, clock: clock, streamIO: streamIO, imageStore: imageStore)
   }
 
   nonisolated deinit {}

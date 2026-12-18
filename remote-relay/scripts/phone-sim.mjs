@@ -12,6 +12,8 @@
 //        node scripts/phone-sim.mjs [--host <hostId>] <contentId> rate <seconds>  -> out frames and bytes per second
 //        node scripts/phone-sim.mjs [--host <hostId>] <contentId> hold <cols> <rows>
 //                                   -> attach, resize with hold, prints the size, waits for Enter, closes
+//        node scripts/phone-sim.mjs [--host <hostId>] <contentId> image <file>
+//                                   -> attach, paste the image file (PNG, JPEG, GIF or WebP, up to 2 MiB), detach
 //        node scripts/phone-sim.mjs [--host <hostId>] <tabId> tab-close
 //        node scripts/phone-sim.mjs [--host <hostId>] <paneId> pane-split <horizontal|vertical>
 //        node scripts/phone-sim.mjs [--host <hostId>] <paneId> pane-close
@@ -124,6 +126,24 @@ if (watchSeconds) {
   console.log("HELD", JSON.stringify(size ?? null));
   console.log("Press Enter to close the connection.");
   await new Promise((r) => { process.stdin.once("data", r); process.stdin.once("end", r); });
+} else if (mode === "image") {
+  // The host may answer hello up to 3 s late, after the list.
+  const answered = await waitFor((m) => m.t === "hello", 5000);
+  const supported = answered?.caps?.includes("image.paste");
+  if (supported) send({ t: "attach", id: 2, contentId, scrollback: 0 });
+  if (!supported) {
+    console.log("IMAGE", answered ? "not pasted: the host has no image.paste" : "not pasted: the host did not answer hello");
+  } else if ((await waitFor((m) => m.id === 2, 5000))?.t === "attached") {
+    send({ t: "image.paste", id: 11, contentId, b64: readFileSync(args[2]).toString("base64") });
+    const reply = await waitFor((m) => m.id === 11, 60000);
+    console.log("IMAGE", reply?.t === "image.paste" ? "pasted" : "not pasted");
+  } else {
+    console.log("IMAGE", "not pasted: the terminal did not attach");
+  }
+  await wait(1500);
+  send({ t: "detach", contentId });
+  await wait(500);
+  console.log("OUT-TEXT", JSON.stringify(outBytes.toString("utf8").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").slice(-600)));
 } else if (mode === "tab-close") {
   send({ t: "tab.close", id: 6, tabId: args[0] });
   await waitFor((m) => m.id === 6, 12000);

@@ -456,6 +456,13 @@ list the sidebar's sections and drive any terminal tab, shell or agent. Design:
 - **Suggestions.** `RemoteSuggestionRunner` runs `claude -p --model claude-sonnet-5-5` in a login
   shell with hooks, MCP, slash commands and tools off, over the last 80 plain lines. The phone only
   fills its input field with a suggestion.
+- **Images.** `image.paste` saves an image from the phone under
+  `~/Library/Caches/app.supabit.supacode/remote-images` (0600, deleted after 7 days) and types its
+  path into the terminal (`RemoteImagePaste.swift`; spec
+  `docs/plans/2026-12-18-remote-image-paste-design.md`). The path goes as a bracketed paste when the
+  program turned that mode on, which the host follows from the terminal's output: without the
+  markers the agents leave it as text. The tab's agent list does not decide it, because Codex is not
+  listed before its first prompt. Not for ssh worktrees, whose agent cannot read the Mac's files.
 - **Several terminals and the layout** (plan `docs/plans/done/2026-11-17-remote-client-host.md`). `hello`
   lists `caps`; `attach` with `keep` holds up to 16 terminals per connection
   (`RemoteAttachPolicy.swift`); `list` carries each worktree's `layout`
@@ -486,8 +493,8 @@ titles, and `OUT-TEXT` prints terminal text.
   `--host` only the relay's host list.
 - `--watch <seconds>`, `<contentId> attach`, `<contentA> <contentB> attach2`,
   `<contentId> rate <seconds>` (out frames and bytes per second), `<contentId> hold <cols> <rows>`
-  (waits for Enter), `<tabId> tab-close`, `<paneId> pane-split <horizontal|vertical>`,
-  `<paneId> pane-close`.
+  (waits for Enter), `<contentId> image <file>`, `<tabId> tab-close`,
+  `<paneId> pane-split <horizontal|vertical>`, `<paneId> pane-close`.
 
 An isolated second Supacode for tests needs
 `CFFIXED_USER_HOME=<dir>` and `ZMX_DIR=<short dir>`; `HOME` alone is ignored by Foundation, and
@@ -514,8 +521,8 @@ terminal:
   `TerminalContent`.
 - The suites that guard them: `RemoteAccessAttachTests`, `RemoteAccessLayoutTests`,
   `RemoteAccessWatchTests`, `RemoteAccessLayoutActionTests`, `RemoteAccessGridHoldTests`,
-  `RemoteAccessResizeTests`, `RemoteAccessProtocolTests` and, for the pinned grid,
-  `GhosttySurfaceViewTests` and `TerminalRenderingPolicyTests`. A merge that touches
+  `RemoteAccessResizeTests`, `RemoteAccessImagePasteTests`, `RemoteAccessProtocolTests` and, for the
+  pinned grid, `GhosttySurfaceViewTests` and `TerminalRenderingPolicyTests`. A merge that touches
   `GhosttySurfaceView` layout or hibernation must keep them green.
 - If upstream changes the zmx IPC tags (`ThirdParty/zmx/src/ipc.zig`: `Send` 18, `Capture` 22) or
   the `supa-<content-uuid>` session name, `ZmxRemoteStreamTests` and `RemoteAccessProtocolTests`

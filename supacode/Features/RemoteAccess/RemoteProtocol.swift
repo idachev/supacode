@@ -284,6 +284,7 @@ nonisolated struct RemoteResizeWaits {
 nonisolated enum RemoteCapability {
   static let all = [
     "attach.keep", "watch", "layout", "tab.close", "pane.split", "pane.close", "resize.hold",
+    "image.paste",
   ]
 }
 
@@ -383,7 +384,7 @@ nonisolated struct RemoteErrorMessage: Encodable, Equatable, Sendable {
   let message: String
   /// A machine-readable reason (e.g. `resize_failed`); omitted when none.
   var code: String?
-  /// The terminal the error is about, for messages without an `id` (`resize`); omitted when none.
+  /// The terminal the error is about (`resize`, `attach_limit`, `image.paste`); omitted when none.
   var contentId: String?
 
   // Encode `id` as an explicit null so clients can match on it.
@@ -425,6 +426,25 @@ nonisolated struct RemoteListMessage: Encodable, Equatable, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case t, id, repos, sections, canRefreshWorktrees, loadFailures
+  }
+}
+
+/// The success reply of `image.paste`, sent once the image's path is typed into the terminal.
+nonisolated struct RemoteImagePasteMessage: Encodable, Equatable, Sendable {
+  var t = "image.paste"
+  let id: Int?
+  let contentId: String
+
+  // Encode `id` as an explicit null so clients can match on it.
+  func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(t, forKey: .t)
+    try container.encode(id, forKey: .id)
+    try container.encode(contentId, forKey: .contentId)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case t, id, contentId
   }
 }
 
