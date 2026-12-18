@@ -1092,6 +1092,22 @@ struct RemoteClientFeatureTests {
     #expect(session.sent.value.isEmpty)
   }
 
+  /// A window that must pick a worktree itself picks one its sidebar shows, filter or not.
+  @Test func aFallbackSelectionIsNotInACollapsedGroup() async {
+    var list = Self.editableList()
+    list.repos[1].worktrees = [RemoteClientWorktree(id: "solo", name: "solo")]
+    list.repos[1].rowIds = ["solo"]
+    let store = await shownStore(list, session: FakeSession())
+    await store.send(.worktreeSelected("solo"))
+    await store.send(.groupChanged(.sidebarExpanded(Self.group, false)))
+    await store.send(.filterChanged("a"))
+    list.repos[1].worktrees = [RemoteClientWorktree(id: "other", name: "other")]
+    list.repos[1].rowIds = ["other"]
+    await store.send(.listChanged(list))
+    #expect(store.state.selectedWorktreeID == "other")
+    await store.finish()
+  }
+
   @Test func anOlderMacGetsNoSidebarEdit() async {
     let session = FakeSession()
     let store = await shownStore(Self.editableList(canEdit: false), session: session)

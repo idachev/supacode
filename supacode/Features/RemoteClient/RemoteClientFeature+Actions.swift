@@ -169,7 +169,9 @@ extension RemoteClientFeature {
     if state.selectedWorktree == nil {
       // The unfiltered sidebar: the one already built unless a filter narrows it.
       let isFiltering = !state.filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      let sidebar = isFiltering ? RemoteSidebarModel.sections(list, filter: "") : state.sidebarSections
+      let sidebar =
+        isFiltering
+        ? RemoteSidebarModel.sections(list, filter: "", expansion: state.groupExpansion) : state.sidebarSections
       let firstRow = sidebar.lazy.flatMap(\.rows).first?.id
       state.selectedWorktreeID = worktrees.first(where: \.focused)?.id ?? firstRow ?? worktrees.first?.id
     }
