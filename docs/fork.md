@@ -459,7 +459,7 @@ list the sidebar's sections and drive any terminal tab, shell or agent. Design:
 - **Images.** `image.paste` saves an image from the phone under
   `~/Library/Caches/app.supabit.supacode/remote-images` (0600, deleted after 7 days) and types its
   path into the terminal (`RemoteImagePaste.swift`; spec
-  `docs/plans/2026-12-18-remote-image-paste-design.md`). The path goes as a bracketed paste when the
+  `docs/plans/done/2026-12-18-remote-image-paste-design.md`). The path goes as a bracketed paste when the
   program turned that mode on, which the host follows from the terminal's output: without the
   markers the agents leave it as text. The tab's agent list does not decide it, because Codex is not
   listed before its first prompt. Not for ssh worktrees, whose agent cannot read the Mac's files.

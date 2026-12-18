@@ -1,6 +1,8 @@
 # Remote image paste — design
 
-Status: approach approved by the owner on 2026-12-18 (ОП1, through the existing connection).
+Status: done. Approach approved by the owner on 2026-12-18 (ОП1, through the existing connection); he
+confirmed it the same day from the phone (Claude Code and Codex, also over mobile data) and from the
+web app. Not tried: HEIC from the phone, the web app in Safari.
 Contract for the Mac host, the protocol doc, the Android client and the web client.
 
 ## Goal
