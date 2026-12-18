@@ -154,7 +154,7 @@ type reads as invalid and the handler answers it (an invalid `direction` gives `
 ### hello
 
 - client → host `{"t":"hello","v":1}`
-- host → client `{"t":"hello","v":1,"host":"<host name>","hostId":"<hostId>","lan":{"addrs":["192.168.1.10"],"port":49731,"fp":"<hex>","fpMac":"<hex>"},"app":"Supacode 0.11.5 (154) · 2026-11-10 · 2e264f48","caps":["attach.keep","watch","layout","tab.close","pane.split","pane.close","resize.hold"]}`
+- host → client `{"t":"hello","v":1,"host":"<host name>","hostId":"<hostId>","lan":{"addrs":["192.168.1.10"],"port":49731,"fp":"<hex>","fpMac":"<hex>"},"app":"Supacode 0.11.5 (154) · 2026-11-10 · 2e264f48","caps":["attach.keep","watch","layout","tab.close","pane.split","pane.close","resize.hold","image.paste"]}`
 - `app` (optional string) is the app build the host runs, the same values Supacode's "About
   Supacode" panel shows, so two builds with the same version and build number can be told apart:
   `"Supacode <CFBundleShortVersionString> (<CFBundleVersion>) · <build date YYYY-MM-DD> · <short git sha>"`,
@@ -177,6 +177,7 @@ type reads as invalid and the handler answers it (an invalid `direction` gives `
   - `pane.split`: the `pane.split` message.
   - `pane.close`: the `pane.close` message.
   - `resize.hold`: `resize` with `hold` (see "resize").
+  - `image.paste`: the `image.paste` message.
 
   All of this is additive and optional, so `v` stays `1` (see "Version rules").
 - `host` is the configured host name, or the Mac's computer name when none is set. `hostId` is
@@ -347,6 +348,45 @@ shows it. It is omitted when the worktree has no terminal tab (the only kind `ta
 - client → host `{"t":"input","contentId":"…","b64":"…"}` — raw bytes written to the PTY
   (Enter is `\r`, Esc `\u001b`, Ctrl+C `\u0003`, arrows `\u001b[A` … `\u001b[D`).
   Input never resizes the session and never makes the phone the zmx leader.
+
+### image.paste
+
+Pastes an image into a terminal: the host saves it on the Mac and pastes the file's path, which
+Claude Code and Codex turn into `[Image #N]` in their prompt. It never sends Enter.
+
+- client → host `{"t":"image.paste","id":11,"contentId":"…","b64":"…"}` — `b64` is the whole image
+  file. One message is one image. `id` should be set: it is how the client matches the reply.
+- host → client `{"t":"image.paste","id":11,"contentId":"…"}` once the path is written to the
+  terminal. The reply does not prove that the program took it as an image: an agent that is still
+  starting can leave the path as text.
+- The image is PNG, JPEG, GIF or WebP, recognised by its first bytes (no name or type is sent), and
+  at most 2 MiB (2,097,152 bytes) before base64.
+- The terminal must be attached on this connection, as for `input`.
+- Where the tab lists at least one agent (`list`'s `tabs[].agents`), the path is sent as a bracketed
+  paste. In any other terminal it is typed as plain text, like a file dropped on the Mac's terminal.
+- Order: the host handles an image and the connection's other messages in the order they arrive, so
+  an `input` sent after an `image.paste` reaches the terminal after it.
+- The Mac deletes received images after 7 days.
+- Errors: `{"t":"error","id":11,"message":"…","code":"<code>","contentId":"…"}` (`contentId` is
+  omitted when the request had none). Nothing is typed after an error, except that `image_failed`
+  for a terminal that stopped taking input may follow a partly written path.
+
+| code | when | message |
+|---|---|---|
+| `image_invalid` | `contentId` missing or not a UUID; `b64` missing or not base64; over 2 MiB; another format | `image.paste needs a contentId`, `image.paste needs base64 b64`, `the image is larger than 2 MiB`, `the image must be PNG, JPEG, GIF or WebP` |
+| `image_unavailable` | the terminal is not attached on this connection; it is read-only; it belongs to an ssh worktree | `terminal not attached`, `this terminal is read-only`, `images cannot be pasted into an ssh worktree's terminal` |
+| `image_failed` | the Mac could not save the image; the terminal did not take the path | `the image could not be saved on the Mac`, `terminal input failed` |
+
+Client contract:
+
+- Offer it only when `caps` has `image.paste`. Old hosts answer `unknown message type: image.paste`
+  with no `code`.
+- Reduce the image before sending: apply its orientation, at most 2048 px on the long side, aim for
+  1 MiB or less, never over 2 MiB, and re-encode it, so location and other metadata are dropped.
+  Convert other formats (HEIC) to JPEG.
+- Send several images one at a time: the next one after the reply to the previous one.
+- A wait belongs to its connection. When the connection is lost before the reply, the outcome is
+  unknown: say so, and do not resend on your own. Without a reply in 60 s, do the same.
 
 ### resize
 
@@ -679,7 +719,8 @@ Client contract for `worktree.delete` and `worktrees.refresh`:
   `pane_failed` for `pane.split` and `pane.close`, and
   for `worktree.new` and `worktree.delete` `worktree_invalid`, `worktree_busy`,
   `worktree_unsupported`, `worktree_failed`, `worktree_timeout`, for `worktree.delete` also
-  `worktree_dirty`, and for `worktrees.refresh` `refresh_timeout`), and `contentId`, the terminal the error is about (for requests without an `id`, and in `attach_limit`).
+  `worktree_dirty`, for `worktrees.refresh` `refresh_timeout`, and for `image.paste` `image_invalid`,
+  `image_unavailable` and `image_failed`), and `contentId`, the terminal the error is about (for requests without an `id`, in `attach_limit` and in the `image_*` errors).
   Clients must ignore codes they do not know and fall back to `message`.
 
 ## LAN shortcut
