@@ -299,6 +299,8 @@ struct SidebarStructure: Equatable, Sendable {
   /// Persisted repository order used to resolve identity-based drop targets
   /// into the index space of the sidebar sections.
   var reorderableRepositoryIDs: [Repository.ID]
+  /// Every repository in the order the sidebar shows them, members of a collapsed group included.
+  var displayRepositoryIDs: [Repository.ID] = []
   /// True for the structure built for a non-empty sidebar filter: groups and
   /// repository sections render expanded, and repository drag is off.
   var isFiltered: Bool = false
@@ -913,6 +915,7 @@ extension RepositoriesFeature.State {
       repositoryHighlightByID: highlightProjections.tags,
       hoistSummaryByRepositoryID: highlightProjections.summaries,
       reorderableRepositoryIDs: repoSections.reorderableRepositoryIDs,
+      displayRepositoryIDs: repoSections.displayRepositoryIDs,
       isFiltered: filter != nil
     )
   }
@@ -969,9 +972,26 @@ extension RepositoriesFeature.State {
   }
 
   /// Per-repo dispatch output.
+  /// The rows a repository's section shows when nothing above it is collapsed.
+  func sidebarRowIDs(of repositoryID: Repository.ID) -> [SidebarItemID] {
+    guard let repository = repositories[id: repositoryID] else { return [] }
+    let hoisted = sidebarStructure.hoistedRowIDs
+    guard repository.isGitRepository else {
+      return repository.folderRowID.map { [$0] }?.filter { !hoisted.contains($0) } ?? []
+    }
+    return SidebarItemGroup.computeSlots(
+      in: self,
+      repositoryID: repositoryID,
+      pendingIDs: Set(pendingWorktrees.filter { $0.repositoryID == repositoryID }.map(\.id)),
+      hoistedRowIDs: hoisted,
+      nestWorktreesByBranch: sidebarNestWorktreesByBranch
+    ).flatMap(\.rowIDs)
+  }
+
   private struct RepositorySectionsBuild {
     var sections: [SidebarStructure.Section]
     var reorderableRepositoryIDs: [Repository.ID]
+    var displayRepositoryIDs: [Repository.ID]
   }
 
   private func buildRepositorySections(
@@ -1068,7 +1088,8 @@ extension RepositoriesFeature.State {
 
     return RepositorySectionsBuild(
       sections: sections,
-      reorderableRepositoryIDs: reorderableRepositoryIDs
+      reorderableRepositoryIDs: reorderableRepositoryIDs,
+      displayRepositoryIDs: displayRepositoryIDs
     )
   }
 

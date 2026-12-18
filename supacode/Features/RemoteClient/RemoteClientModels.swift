@@ -98,6 +98,7 @@ nonisolated struct RemoteClientWorktree: Decodable, Equatable, Sendable, Identif
   var title: String?
   var working = false
   var canDeleteWorktree = false
+  var pinned = false
   var tabs: [RemoteClientTab] = []
   var layout: RemoteClientLayout?
 }
@@ -107,12 +108,16 @@ nonisolated struct RemoteClientRepository: Decodable, Equatable, Sendable, Ident
   var name = ""
   var group: String?
   var canCreateWorktree = false
+  var isFolder = false
+  var canReorderWorktrees = false
   var worktrees: [RemoteClientWorktree] = []
   var rowIds: [String] = []
 }
 
 nonisolated struct RemoteClientSection: Decodable, Equatable, Sendable {
   var kind = ""
+  /// nil from a host that has no sidebar edits.
+  var groupId: String?
   var title: String?
   var collapsed: Bool?
   var worktreeIds: [String]?
@@ -130,6 +135,9 @@ nonisolated struct RemoteClientList: Decodable, Equatable, Sendable {
   var repos: [RemoteClientRepository] = []
   var sections: [RemoteClientSection] = []
   var canRefreshWorktrees = false
+  /// The host answers the sidebar edits (`RemoteSidebarEdit`).
+  var canEditSidebar = false
+  var canReorderRepositories = false
   var loadFailures: [RemoteClientLoadFailure] = []
 }
 
@@ -298,7 +306,7 @@ nonisolated extension RemoteClientLayout {
 
 nonisolated extension RemoteClientWorktree {
   private enum CodingKeys: String, CodingKey {
-    case id, name, branch, status, focused, title, working, canDeleteWorktree, tabs, layout
+    case id, name, branch, status, focused, title, working, canDeleteWorktree, pinned, tabs, layout
   }
 
   init(from decoder: Decoder) throws {
@@ -311,6 +319,7 @@ nonisolated extension RemoteClientWorktree {
     title = try c.decodeIfPresent(String.self, forKey: .title)
     working = try c.value(.working, or: false)
     canDeleteWorktree = try c.value(.canDeleteWorktree, or: false)
+    pinned = try c.value(.pinned, or: false)
     tabs = try c.elements(.tabs)
     // A layout this client cannot read must not hide the worktree and its tabs.
     layout = (try? c.decodeIfPresent(RemoteClientLayout.self, forKey: .layout)) ?? nil
@@ -318,7 +327,9 @@ nonisolated extension RemoteClientWorktree {
 }
 
 nonisolated extension RemoteClientRepository {
-  private enum CodingKeys: String, CodingKey { case id, name, group, canCreateWorktree, worktrees, rowIds }
+  private enum CodingKeys: String, CodingKey {
+    case id, name, group, canCreateWorktree, isFolder, canReorderWorktrees, worktrees, rowIds
+  }
 
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -326,6 +337,8 @@ nonisolated extension RemoteClientRepository {
     name = try c.value(.name, or: "")
     group = try c.decodeIfPresent(String.self, forKey: .group)
     canCreateWorktree = try c.value(.canCreateWorktree, or: false)
+    isFolder = try c.value(.isFolder, or: false)
+    canReorderWorktrees = try c.value(.canReorderWorktrees, or: false)
     worktrees = try c.elements(.worktrees)
     rowIds = try c.elements(.rowIds)
   }
@@ -333,12 +346,13 @@ nonisolated extension RemoteClientRepository {
 
 nonisolated extension RemoteClientSection {
   private enum CodingKeys: String, CodingKey {
-    case kind, title, collapsed, worktreeIds, repositoryIds, repositoryId
+    case kind, groupId, title, collapsed, worktreeIds, repositoryIds, repositoryId
   }
 
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     kind = try c.value(.kind, or: "")
+    groupId = try c.decodeIfPresent(String.self, forKey: .groupId)
     title = try c.decodeIfPresent(String.self, forKey: .title)
     collapsed = try c.decodeIfPresent(Bool.self, forKey: .collapsed)
     worktreeIds = try c.elementsIfPresent(.worktreeIds)
@@ -358,7 +372,9 @@ nonisolated extension RemoteClientLoadFailure {
 }
 
 nonisolated extension RemoteClientList {
-  private enum CodingKeys: String, CodingKey { case id, repos, sections, canRefreshWorktrees, loadFailures }
+  private enum CodingKeys: String, CodingKey {
+    case id, repos, sections, canRefreshWorktrees, canEditSidebar, canReorderRepositories, loadFailures
+  }
 
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -366,6 +382,8 @@ nonisolated extension RemoteClientList {
     repos = try c.elements(.repos)
     sections = try c.elements(.sections)
     canRefreshWorktrees = try c.value(.canRefreshWorktrees, or: false)
+    canEditSidebar = try c.value(.canEditSidebar, or: false)
+    canReorderRepositories = try c.value(.canReorderRepositories, or: false)
     loadFailures = try c.elements(.loadFailures)
   }
 }

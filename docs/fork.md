@@ -561,6 +561,12 @@ Mac from Supacode".
 - **Layout state stays out of `LayoutFeature`.** The remote layout is a projection
   (`RemoteLayoutProjection`) of the host's `list`, kept in `RemoteClientFeature`; nothing remote
   is added to the local layout reducer.
+- **Sidebar edits.** Groups, the order of repositories and worktrees, and pins are the host's: the
+  window sends a `RemoteSidebarEdit` (`Features/RemoteAccess/RemoteSidebarEdit.swift`, one
+  definition of the wire format for both ends) and the host runs the actions its own sidebar sends
+  (`RemoteSidebarEditPlan`), after checks, because those actions drop a bad edit silently. The
+  window's drag rules (`RemoteSidebarModel.sectionMove`) follow `SidebarStructure.nativeGroupDrop` and
+  `nativeRepositoryDrop`: change them together. Only a group's collapsed state is the window's own.
 - **The size follows the window.** The local surface always shows the remote grid, pinned with
   `pinGrid` ("Pinned grid" above), and sits at the top left of its pane. When the grid that fits the
   pane changes and holds for 200 ms, the client asks the host to make it the remote grid (`resize`
@@ -580,6 +586,8 @@ Each is a small change; keep it on a merge.
 | `supacode/Commands/WindowCommands.swift` | Close Tab / Close Terminal always holds ⌘W and is always enabled; its action is `WindowCommands.performCloseTab` (a key utility window, `isUtilityWindow`: Settings, a reference or any panel such as About, closes itself; else the enabled `closeTabAction`, else a key `PaneWindow`'s `closeSelectedTab`, else nothing). Close Window holds ⇧⌘W (`closeWindowShortcut`); its click is unchanged. | Owner rule R32: ⌘W only ever closes a tab or pane, never a window with terminals, and its shortcut no longer moves between two items; utility windows close on ⌘W as in other Mac apps (РШ3) |
 | `SupacodeSettingsShared/App/AppShortcutOverride.swift` | `appKitReservedDisplayStrings` adds `⌘⇧W`. | The shortcut recorder refuses Close Window's chord, as it does ⌘W |
 | `supacode/Features/Terminal/Views/LayoutContentView.swift` | `ContentHostView` is `internal` (access only). | The remote layout view hosts surfaces the same way |
+| `supacode/Features/Repositories/Views/RepositoryGroupControls.swift` | `RepositoryGroupPickerMenu` holds the body of `RepositoryGroupAssignmentMenu` over given groups. `RepositoryGroupHeader` and `RepositoryGroupDragItem` have an optional `hostID` (nil: this Mac), and a header takes only drops with its own; its optional `moveAll` replaces the local Move All. | The remote sidebar uses the same group controls; two Macs can hold a repository at the same path, so a drag from one window must not change the other |
+| `supacode/Features/Repositories/BusinessLogic/SidebarStructure.swift` | `displayRepositoryIDs`: every repository in display order. `sidebarRowIDs(of:)`: the rows of one repository. | The order of the repositories and rows inside a collapsed group in the remote `list` |
 | `supacode/Features/Repositories/Views/SidebarItemView.swift` | `TitleView` and `IconContent` are `internal` (access only). | The remote sidebar draws the same row title and icon |
 | `supacode/Commands/TerminalCommands.swift` | Select Tab 1-9 / Previous / Next read an optional `remoteTabSelectionAction` focused value and call it when it is enabled. | While the remote window is key, the tab keys act on the remote Mac |
 | `supacode/Commands/WorktreeCommands.swift` | The Worktrees menu reads the optional `remoteWorktreeMenu` focused value: New, Refresh, Select Next / Previous and the slot items go to the remote window; items with no remote meaning are disabled. File ▸ Add Repository and Clone are disabled. | Same, for the worktree menu |
@@ -609,7 +617,7 @@ actions (`newTerminalAction`, `closeTabAction`, `splitTerminalAction`, `toggleSp
   `RemoteClientConnectionTests`, `RemoteClientFeatureTests`, `RemoteClientGateTests`,
   `RemoteClientLayoutTests`, `RemoteClientModelsTests`, `RemoteClientPipeTests`,
   `RemoteClientQueryFilterTests`, `RemoteClientSessionTests`, `RemoteClientSidebarTests`,
-  `RemoteClientSocketTests`, `RemoteClientTerminalTests` and `AppFeatureSystemNotificationTests`.
+  `RemoteClientSocketTests`, `RemoteClientTerminalTests`, `RemoteAccessSidebarEditTests` and `AppFeatureSystemNotificationTests`.
   A merge that touches `GhosttySurfaceView` layout must keep them and `GhosttySurfaceViewTests`
   green.
 - The protocol is shared with the host (`docs/remote-access-protocol.md`) and with the Android app:

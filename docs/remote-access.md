@@ -284,6 +284,14 @@ Terminals, Jump to Latest Unread and the worktree history.
   moment are dropped, so a quick Return never reaches the program.
 - In a split the focused pane has a border in the system accent color, in this window and in the
   main window.
+- **Arrange the sidebar** as on the Mac itself; the change is made there, so the Mac and the phone
+  show it too. "New Group" is under the list; a group's "…" menu renames it, deletes it or moves every
+  repository into it; a repository's "…" menu has Move to Group. Drag a repository onto a group's
+  name, or a group or repository to another place. Right-click a worktree for Pin and Unpin. As on
+  the Mac, repositories cannot be dragged while it sorts them "By Name", and worktrees only when its
+  "Nest Worktrees by Branch" (View menu) is off. A group starts collapsed or not as
+  on the Mac; collapsing it here stays in this window. Both Macs need
+  a Supacode with this feature; with an older host the menus and drags are not there.
 - Hold ⌘ or ⌃ alone for a moment to see the shortcut hints: ⌃1 to ⌃9 on the sidebar rows and
   ⌘1 to ⌘9 on the focused pane's tabs (on the groups in Splits in Each Tab).
 

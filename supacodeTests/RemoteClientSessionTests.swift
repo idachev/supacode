@@ -413,7 +413,7 @@ struct RemoteClientSessionTests {
     store.exhaustivity = .off
     await store.send(.listChanged(list))
     let sections = store.state.sidebarSections
-    #expect(sections.map(\.id) == ["highlight:active", "group:Work|/r/a", "repository:/r/b"])
+    #expect(sections.map(\.id) == ["highlight:active", "group:Work|/r/a", "repository:/r/a", "repository:/r/b"])
     #expect(sections[0].rows.map(\.id) == ["/r/a/new"])
     #expect(store.state.sidebarRowIDs == ["/r/a/new", "/r/a", "/r/a/old", "/r/b"])
     // The Mac focuses the new worktree: the window selects it too.

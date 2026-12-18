@@ -148,13 +148,13 @@ strictly typed field has the wrong type (e.g. `id` not an integer; `worktreeId`,
 strings; `sameNetwork` not a boolean; `scrollback`, `v` not integers), is dropped with no reply,
 even when the message type does not use that field. The strict fields added for the layout
 messages are `keep`, `on` and `hold` (booleans) and `tabId` and `paneId` (strings). Only the lenient
-fields (`repositoryId`, `name`, `cols`, `rows`, `direction`) never cause a drop: a value of another
+fields (`repositoryId`, `name`, `cols`, `rows`, `direction`, `groupId`, `targetId`, `position`) never cause a drop: a value of another
 type reads as invalid and the handler answers it (an invalid `direction` gives `pane_invalid`).
 
 ### hello
 
 - client → host `{"t":"hello","v":1}`
-- host → client `{"t":"hello","v":1,"host":"<host name>","hostId":"<hostId>","lan":{"addrs":["192.168.1.10"],"port":49731,"fp":"<hex>","fpMac":"<hex>"},"app":"Supacode 0.11.5 (154) · 2026-11-10 · 2e264f48","caps":["attach.keep","watch","layout","tab.close","pane.split","pane.close","resize.hold","image.paste"]}`
+- host → client `{"t":"hello","v":1,"host":"<host name>","hostId":"<hostId>","lan":{"addrs":["192.168.1.10"],"port":49731,"fp":"<hex>","fpMac":"<hex>"},"app":"Supacode 0.11.5 (154) · 2026-11-10 · 2e264f48","caps":["attach.keep","watch","layout","tab.close","pane.split","pane.close","resize.hold","image.paste","sidebar.edit"]}`
 - `app` (optional string) is the app build the host runs, the same values Supacode's "About
   Supacode" panel shows, so two builds with the same version and build number can be told apart:
   `"Supacode <CFBundleShortVersionString> (<CFBundleVersion>) · <build date YYYY-MM-DD> · <short git sha>"`,
@@ -178,6 +178,7 @@ type reads as invalid and the handler answers it (an invalid `direction` gives `
   - `pane.close`: the `pane.close` message.
   - `resize.hold`: `resize` with `hold` (see "resize").
   - `image.paste`: the `image.paste` message.
+  - `sidebar.edit`: the messages of "Sidebar edits".
 
   All of this is additive and optional, so `v` stays `1` (see "Version rules").
 - `host` is the configured host name, or the Mac's computer name when none is set. `hostId` is
@@ -219,14 +220,15 @@ type reads as invalid and the handler answers it (an invalid `direction` gives `
 "sections":[
   {"kind":"active","title":"Active","worktreeIds":["<worktree id>", "…"]},
   {"kind":"pinned","title":"Pinned","worktreeIds":["…"]},
-  {"kind":"group","title":"Work","collapsed":true,"repositoryIds":["<repository id>"]},
+  {"kind":"group","groupId":"<group uuid>","title":"Work","collapsed":true,"repositoryIds":["<repository id>"]},
   {"kind":"repository","repositoryId":"<repository id>"}
 ]
 ```
 
 - `active` / `pinned` list worktree rows from any repository (look them up in `repos`).
-- `group` is a repository-group header; its `repositoryIds` follow it. `collapsed` is the
-  sidebar's state and only a hint for the phone's initial state.
+- `group` is a repository-group header; its `repositoryIds` follow it, in sidebar order (also when
+  the group is collapsed on the Mac). `collapsed` is the sidebar's state and only a hint for the
+  client's initial state. `groupId` names the group in the sidebar edits; absent on an older host.
 - `repository` is an ungrouped repository.
 - Each repository has `rowIds`: the worktree ids the sidebar shows under it, in order, without the
   rows hoisted into Active / Pinned. A repository section renders these rows. While a worktree is
@@ -239,6 +241,14 @@ type reads as invalid and the handler answers it (an invalid `direction` gives `
   deleted) and no remote `worktree.delete` of it is in flight; the client may then offer
   `worktree.delete`. It does not reflect uncommitted changes (checked at delete time). Absent (an
   older host) means false.
+- Each worktree has `pinned`: true when it is pinned on the Mac. Needed next to `status`, which says
+  `main` for a pinned main worktree. Absent (an older host) means false.
+- Each repository has `isFolder` (a plain folder, not a git repository; its one worktree is the
+  folder) and `canReorderWorktrees` (the client may offer `worktree.move`: a git repository whose
+  worktrees the Mac does not nest by branch). Absent means false.
+- The top-level `canEditSidebar` is true on a host that answers the sidebar edits, and
+  `canReorderRepositories` when it does not sort its repositories by name (the client may then offer
+  `repository.move`). Absent means false.
 - The top-level `canRefreshWorktrees` is true on a host that answers `worktrees.refresh`. Absent
   (an older host) means false: no refresh button.
 - The top-level `loadFailures` lists the repositories whose load failed on the Mac (they are not in
@@ -708,6 +718,39 @@ Client contract for `worktree.delete` and `worktrees.refresh`:
 - К10 Attached terminals: the deleted worktree's terminals end; an attached client gets `detached`
   for each, before or after the `worktree.delete` reply (no order is promised).
 
+### Sidebar edits
+
+Change the arrangement of the Mac's sidebar, as its own menus and drags do: every client of that Mac
+and the Mac itself then show it. All need the capability `sidebar.edit`.
+
+| message (client → host) | what it does |
+|---|---|
+| `{"t":"group.new","id":1,"name":"Work","repositoryId":"<id>"}` | a new last group, with the optional `repositoryId` in it |
+| `{"t":"group.rename","id":1,"groupId":"<uuid>","name":"Play"}` | renames the group |
+| `{"t":"group.delete","id":1,"groupId":"<uuid>"}` | deletes the group; its repositories become ungrouped |
+| `{"t":"group.move","id":1,"groupId":"<uuid>","targetId":"<group uuid>"}` | puts the group right before the target; last without `targetId` |
+| `{"t":"group.fill","id":1,"groupId":"<uuid>"}` | puts every repository of the Mac in the group |
+| `{"t":"repository.group","id":1,"repositoryId":"<id>","groupId":"<uuid>"}` | puts the repository in the group; in none without `groupId` |
+| `{"t":"repository.move","id":1,"repositoryId":"<id>","targetId":"<repository id>","position":"before"}` | puts the repository `before` or `after` the target, in the target's group (or in none, as the target) |
+| `{"t":"worktree.pin","id":1,"worktreeId":"<id>"}`, `{"t":"worktree.unpin",…}` | pins or unpins the worktree or folder |
+| `{"t":"worktree.move","id":1,"worktreeId":"<id>","targetId":"<worktree id>"}` | puts the worktree right before the target, which is in the same repository and equally pinned or not; last there without `targetId` |
+
+- host → client: a full `list` frame with the same `id`, which already shows the change (as for
+  `worktrees.refresh`). An edit that changes nothing gets it too.
+- Rows are named by id, never by position, so an edit from a client with an older `list` still means
+  the same rows.
+- Collapsing a group is not an edit: each client keeps its own.
+- A field that is present but malformed is an error, never read as absent; `null` is absent. An edit
+  the Mac already shows (pinning a pinned worktree) changes nothing.
+- A client sends the next edit after the reply to the one before: each is checked against the
+  sidebar as it is then.
+- Errors: `group_invalid` (`a group needs a name`, `no such group`), `repository_invalid`
+  (`no such repository`, `position must be before or after`), `repository_unsupported`
+  (`the Mac sorts its repositories by name`), `worktree_invalid` (`no such worktree`,
+  `the worktree cannot be moved there`: the main worktree, or a target in another repository or
+  bucket), `worktree_unsupported` (`the Mac nests this repository's worktrees by branch`).
+- The host decides at once; client timeout 10 s from sending.
+
 ### suggest
 
 - client → host `{"t":"suggest","id":3,"contentId":"…"}`
@@ -723,7 +766,8 @@ Client contract for `worktree.delete` and `worktrees.refresh`:
   `pane_failed` for `pane.split` and `pane.close`, and
   for `worktree.new` and `worktree.delete` `worktree_invalid`, `worktree_busy`,
   `worktree_unsupported`, `worktree_failed`, `worktree_timeout`, for `worktree.delete` also
-  `worktree_dirty`, for `worktrees.refresh` `refresh_timeout`, and for `image.paste` `image_invalid`,
+  `worktree_dirty`, for `worktrees.refresh` `refresh_timeout`, for the sidebar edits `group_invalid`,
+  `repository_invalid`, `repository_unsupported`, `worktree_invalid` and `worktree_unsupported`, and for `image.paste` `image_invalid`,
   `image_unavailable` and `image_failed`), and `contentId`, the terminal the error is about (for requests without an `id`, in `attach_limit` and in the `image_*` errors).
   Clients must ignore codes they do not know and fall back to `message`.
 

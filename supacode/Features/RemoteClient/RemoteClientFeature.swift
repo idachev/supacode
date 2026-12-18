@@ -40,6 +40,15 @@ struct RemoteClientFeature {
     var filterText = ""
     /// The sidebar of the last `list` under `filterText`, kept so the view never rebuilds it.
     var sidebarSections: [RemoteSidebarModel.Section] = []
+    /// The Mac's groups in the last `list`, filter or not: the Move to Group menu.
+    var sidebarGroups: [RepositoryGroup] = []
+    /// Whether this window shows each group expanded. It starts as on the Mac; after that neither
+    /// side's toggles change the other.
+    var groupExpansion: [RepositoryGroup.ID: Bool] = [:]
+    /// The name prompt of New Group, while it is open.
+    var groupDraft: RepositoryGroupDraft?
+    /// Sidebar edits not answered yet, oldest first; only the first one is sent.
+    var sidebarEdits: [RemoteSidebarEdit] = []
     /// Worktree id → the laptop's choices in its layout (РЗ2); a worktree that is gone leaves.
     var selections: [String: RemoteLocalSelection] = [:]
     /// The selected worktree's layout as the window draws it.
@@ -134,6 +143,10 @@ struct RemoteClientFeature {
     case newWorktreeCancelled
     case deleteWorktreeTapped(worktreeID: String)
     case refreshTapped
+    case groupCreation(RepositoryGroupDraft.Action)
+    /// A change from a group header or the Move to Group menu.
+    case groupChanged(RepositoryGroup.Mutation)
+    case sidebarEdited(RemoteSidebarEdit)
     /// A Worktrees menu item while the remote window is key (R20).
     case worktreeCommand(RemoteWorktreeCommand)
     case requestFinished(key: String, Result<[String: String], RemoteClientRequestError>)
@@ -180,6 +193,10 @@ struct RemoteClientFeature {
       reduceRequests(&state, action)
     }
     .ifLet(\.$alert, action: \.alert)
+    // After the requests: a finished edit has freed its key when the next one is sent.
+    Reduce { state, action in
+      reduceSidebarEdits(&state, action)
+    }
     Reduce { state, action in
       switch action {
       case .windowAppeared:
@@ -387,6 +404,10 @@ struct RemoteClientFeature {
     state.list = nil
     state.selectedWorktreeID = nil
     state.sidebarSections = []
+    state.sidebarGroups = []
+    state.groupExpansion = [:]
+    state.groupDraft = nil
+    state.sidebarEdits = []
     state.selections = [:]
     state.projection = nil
     state.newWorktree = nil

@@ -11,6 +11,10 @@ nonisolated enum RemoteSnapshotBuilder {
     let worktrees: [WorktreeInput]
     /// `RemoteRepository.canCreateWorktree`.
     var canCreateWorktree = false
+    /// `RemoteRepository.isFolder`.
+    var isFolder = false
+    /// `RemoteRepository.canReorderWorktrees`.
+    var canReorderWorktrees = false
   }
 
   struct WorktreeInput: Equatable, Sendable {
@@ -26,6 +30,8 @@ nonisolated enum RemoteSnapshotBuilder {
     let tabs: [RemoteTab]
     /// `RemoteWorktree.canDeleteWorktree`.
     var canDeleteWorktree = false
+    /// `RemoteWorktree.pinned`.
+    var pinned = false
     /// `RemoteWorktree.layout`.
     var layout: RemoteLayout?
   }
@@ -53,10 +59,13 @@ nonisolated enum RemoteSnapshotBuilder {
             working: worktree.tabs.contains(where: \.working),
             tabs: worktree.tabs,
             canDeleteWorktree: worktree.canDeleteWorktree,
+            pinned: worktree.pinned,
             layout: worktree.layout
           )
         },
-        canCreateWorktree: repository.canCreateWorktree
+        canCreateWorktree: repository.canCreateWorktree,
+        isFolder: repository.isFolder,
+        canReorderWorktrees: repository.canReorderWorktrees
       )
     }
   }

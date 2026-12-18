@@ -942,6 +942,181 @@ struct RemoteClientFeatureTests {
     await store.finish()
   }
 
+  // MARK: - Sidebar edits
+
+  private static let group = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
+
+  private static func editableList(canEdit: Bool = true) -> RemoteClientList {
+    var list = list([twoPane("alpha"), twoPane("beta")])
+    list.repos.append(RemoteClientRepository(id: "s", name: "second"))
+    list.repos[0].rowIds = ["alpha", "beta"]
+    list.canEditSidebar = canEdit
+    list.sections = [
+      RemoteClientSection(
+        kind: "group", groupId: group.uuidString, title: "Work", collapsed: false, repositoryIds: ["r"]),
+      RemoteClientSection(kind: "repository", repositoryId: "s"),
+    ]
+    return list
+  }
+
+  @Test func aNewGroupIsNamedHereAndMadeOnTheMac() async {
+    let session = FakeSession()
+    let store = await shownStore(Self.editableList(), session: session)
+    await store.send(.groupCreation(.request("s"))) { $0.groupDraft = RepositoryGroupDraft(repositoryID: "s") }
+    // Nothing to save yet.
+    await store.send(.groupCreation(.confirm))
+    await store.send(.groupCreation(.nameChanged(" Play "))) { $0.groupDraft?.name = " Play " }
+    await store.send(.groupCreation(.confirm)) {
+      $0.groupDraft = nil
+      $0.busyRequests = ["group.new:Play"]
+    }
+    await store.receive(\.requestFinished) { $0.busyRequests = [] }
+    await store.finish()
+    #expect(
+      session.sent.value == [
+        Sent(type: "group.new", fields: ["name": "Play", "repositoryId": "s"], ints: [:], timeout: .seconds(10))
+      ])
+  }
+
+  @Test func theGroupControlsBecomeRequests() async {
+    let session = FakeSession()
+    let store = await shownStore(Self.editableList(), session: session)
+    store.exhaustivity = .off
+    await store.send(.groupChanged(.rename(Self.group, "Job")))
+    #expect(await settle { session.sent.value.count == 1 })
+    await store.receive(\.requestFinished)
+    await store.send(.groupChanged(.assign("s", nil)))
+    #expect(await settle { session.sent.value.count == 2 })
+    await store.receive(\.requestFinished)
+    // A dropped repository, then Move All Repositories Here.
+    await store.send(.groupChanged(.assignAll(["s"], Self.group)))
+    #expect(await settle { session.sent.value.count == 3 })
+    await store.receive(\.requestFinished)
+    await store.send(.sidebarEdited(.fillGroup(Self.group)))
+    #expect(await settle { session.sent.value.count == 4 })
+    await store.receive(\.requestFinished)
+    await store.send(.sidebarEdited(.pinWorktree("beta")))
+    #expect(await settle { session.sent.value.count == 5 })
+    await store.receive(\.requestFinished)
+    await store.finish()
+    let id = Self.group.uuidString
+    #expect(
+      session.sent.value.map(\.type) == [
+        "group.rename", "repository.group", "repository.group", "group.fill", "worktree.pin",
+      ])
+    #expect(
+      session.sent.value.map(\.fields) == [
+        ["groupId": id, "name": "Job"], ["repositoryId": "s"], ["repositoryId": "s", "groupId": id],
+        ["groupId": id], ["worktreeId": "beta"],
+      ])
+  }
+
+  /// A drag names what it moves: the Mac may have repositories this window has not seen yet.
+  @Test func aDropNeverBecomesMoveAll() async {
+    let session = FakeSession()
+    let store = await shownStore(Self.editableList(), session: session)
+    await store.send(.groupChanged(.assignAll(["r", "s"], Self.group)))
+    #expect(await settle { session.sent.value.count == 2 })
+    await store.finish()
+    #expect(session.sent.value.map(\.type) == ["repository.group", "repository.group"])
+    #expect(session.sent.value.map { $0.fields["repositoryId"] } == ["r", "s"])
+  }
+
+  @Test func anEditMadeWhileAnotherRunsIsSentAfterIt() async {
+    let session = FakeSession()
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    session.reply.setValue({ _ in
+      for await _ in gate { return [:] }
+      throw CancellationError()
+    })
+    let store = await shownStore(Self.editableList(), session: session)
+    await store.send(.groupChanged(.assign("s", Self.group)))
+    await store.send(.groupChanged(.assign("s", nil)))
+    #expect(await settle { session.sent.value.count == 1 })
+    release.yield()
+    #expect(await settle { session.sent.value.count == 2 })
+    release.yield()
+    await store.finish()
+    #expect(
+      session.sent.value.map(\.fields) == [
+        ["repositoryId": "s", "groupId": Self.group.uuidString], ["repositoryId": "s"],
+      ])
+  }
+
+  @Test func aLostConnectionDropsTheEditsBehindIt() async {
+    let session = FakeSession()
+    session.reply.setValue({ _ in
+      throw RemoteClientRequestError(kind: .connectionLost, message: "lost", code: nil)
+    })
+    let store = await shownStore(Self.editableList(), session: session)
+    await store.send(.groupChanged(.assignAll(["r", "s"], Self.group)))
+    await store.finish()
+    #expect(session.sent.value.count == 1)
+    // The next one is sent again.
+    await store.skipReceivedActions(strict: false)
+    await store.send(.sidebarEdited(.pinWorktree("beta")))
+    await store.finish()
+    #expect(session.sent.value.count == 2)
+  }
+
+  /// `collapsed` is where a group starts: later the Mac's own toggles leave this window alone.
+  @Test func theMacCollapsingAGroupLeavesThisWindowAlone() async {
+    var list = Self.editableList()
+    let store = await shownStore(list, session: FakeSession())
+    list.sections[0].collapsed = true
+    await store.send(.listChanged(list))
+    #expect(store.state.sidebarRowIDs == ["alpha", "beta"])
+    let collapsed = await shownStore(list, session: FakeSession())
+    #expect(collapsed.state.sidebarRowIDs.isEmpty)
+    await store.finish()
+    await collapsed.finish()
+  }
+
+  @Test func collapsingAGroupStaysInThisWindow() async {
+    let session = FakeSession()
+    let list = Self.editableList()
+    let store = await shownStore(list, session: session)
+    store.exhaustivity = .off
+    #expect(store.state.sidebarRowIDs == ["alpha", "beta"])
+    await store.send(.groupChanged(.sidebarExpanded(Self.group, false)))
+    #expect(store.state.sidebarRowIDs.isEmpty)
+    // The next pushed list keeps the choice, and the filter shows the rows without changing it.
+    await store.send(.listChanged(list))
+    #expect(store.state.sidebarRowIDs.isEmpty)
+    await store.send(.filterChanged("alpha"))
+    #expect(store.state.sidebarRowIDs == ["alpha"])
+    await store.send(.groupChanged(.sidebarExpanded(Self.group, true)))
+    await store.send(.filterChanged(""))
+    #expect(store.state.sidebarRowIDs.isEmpty)
+    await store.finish()
+    #expect(session.sent.value.isEmpty)
+  }
+
+  @Test func anOlderMacGetsNoSidebarEdit() async {
+    let session = FakeSession()
+    let store = await shownStore(Self.editableList(canEdit: false), session: session)
+    await store.send(.sidebarEdited(.pinWorktree("beta")))
+    await store.send(.groupChanged(.remove(Self.group)))
+    await store.finish()
+    #expect(session.sent.value.isEmpty)
+  }
+
+  @Test func aRefusedSidebarEditShowsTheMacsReason() async {
+    let session = FakeSession()
+    session.reply.setValue({ _ in
+      throw RemoteClientRequestError(kind: .host, message: "no such group", code: "group_invalid")
+    })
+    let store = await shownStore(Self.editableList(), session: session)
+    await store.send(.groupChanged(.remove(Self.group))) {
+      $0.busyRequests = ["group.delete:\(Self.group.uuidString)"]
+    }
+    await store.receive(\.requestFinished) {
+      $0.busyRequests = []
+      $0.alert = RemoteClientFeature.failureAlert(title: "Could Not Change the Sidebar", message: "no such group")
+    }
+    await store.finish()
+  }
+
   // MARK: - Review minors (task 11 fix round)
 
   typealias Outcome = Result<[String: String], RemoteClientRequestError>

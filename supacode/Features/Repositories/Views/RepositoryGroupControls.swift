@@ -22,6 +22,19 @@ struct RepositoryGroupAssignmentMenu: View {
   @Shared(.settingsFile) private var settingsFile
 
   var body: some View {
+    RepositoryGroupPickerMenu(
+      repositoryID: repositoryID, groups: settingsFile.repositoryGroups, requestCreation: requestCreation, send: send)
+  }
+}
+
+/// Move to Group over the given groups: this Mac's, or those of the Mac a remote window shows.
+struct RepositoryGroupPickerMenu: View {
+  let repositoryID: String
+  let groups: [RepositoryGroup]
+  let requestCreation: (String) -> Void
+  let send: (RepositoryGroup.Mutation) -> Void
+
+  var body: some View {
     Menu("Move to Group", systemImage: "folder") {
       Button {
         send(.assign(repositoryID, nil))
@@ -29,7 +42,7 @@ struct RepositoryGroupAssignmentMenu: View {
         Label("Ungrouped", systemImage: currentGroupID == nil ? "checkmark" : "folder")
       }
       .help("Show this repository outside the groups")
-      ForEach(settingsFile.repositoryGroups) { group in
+      ForEach(groups) { group in
         Button {
           send(.assign(repositoryID, group.id))
         } label: {
@@ -47,7 +60,7 @@ struct RepositoryGroupAssignmentMenu: View {
   }
 
   private var currentGroupID: UUID? {
-    settingsFile.repositoryGroups.first { $0.repositoryIDs.contains(repositoryID) }?.id
+    groups.first { $0.repositoryIDs.contains(repositoryID) }?.id
   }
 }
 
@@ -56,6 +69,10 @@ struct RepositoryGroupHeader: View {
   let group: RepositoryGroup
   let surface: Surface
   let repositoryIDs: Set<String>
+  /// The Mac whose repositories these are; nil for this one.
+  var hostID: String?
+  /// Replaces assigning `repositoryIDs` in Move All Repositories Here.
+  var moveAll: (() -> Void)?
   let send: (RepositoryGroup.Mutation) -> Void
   @State private var isRenaming = false
   @State private var name: String?
@@ -133,7 +150,9 @@ struct RepositoryGroupHeader: View {
     }
     .alert("Move All Repositories?", isPresented: $isConfirmingMoveAll) {
       Button("Cancel", role: .cancel) {}
-      Button("Move All Repositories") { send(.assignAll(repositoryIDs, group.id)) }
+      Button("Move All Repositories") {
+        if let moveAll { moveAll() } else { send(.assignAll(repositoryIDs, group.id)) }
+      }
     } message: {
       Text("Move all added repositories to “\(group.name)”? Repositories in other groups will leave those groups.")
     }
@@ -156,8 +175,9 @@ struct RepositoryGroupHeader: View {
       .help(isCollapsed ? "Expand \(group.name)" : "Collapse \(group.name)")
       Label(group.name, systemImage: "folder")
         .dropDestination(for: RepositoryGroupDragItem.self, isEnabled: true) { items, _ in
-          let droppedIDs = Set(items.map(\.repositoryID)).intersection(repositoryIDs).subtracting(
-            group.repositoryIDs)
+          // Two Macs can hold a repository at the same path: only this list's own rows count.
+          let droppedIDs = Set(items.filter { $0.hostID == hostID }.map(\.repositoryID))
+            .intersection(repositoryIDs).subtracting(group.repositoryIDs)
           guard !droppedIDs.isEmpty else { return }
           send(.assignAll(droppedIDs, group.id))
         }
@@ -209,6 +229,8 @@ struct RepositoryGroupNamePrompt: ViewModifier {
 /// A repository-only drag type keeps worktree reordering and file drops separate.
 nonisolated struct RepositoryGroupDragItem: Codable, Transferable {
   let repositoryID: String
+  /// The Mac the repository is on; nil for this one.
+  var hostID: String?
 
   /// Supply payload data to List's existing drag, without adding a competing
   /// drag gesture to a Section header.

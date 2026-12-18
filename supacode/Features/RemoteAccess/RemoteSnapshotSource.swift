@@ -32,7 +32,7 @@ final class RemoteSnapshotSource {
     var repos = repositories()
     let state = store.withState(\.repositories)
     let structure = state.sidebarStructure
-    let hoisted = Set(structure.hoistedRowIDs.map(\.rawValue))
+    let listed = Set(repos.map(\.id))
     var sidebarRows: [String: [String]] = [:]
     var sections: [RemoteSection] = []
     for section in structure.sections {
@@ -41,9 +41,13 @@ final class RemoteSnapshotSource {
         sections.append(
           RemoteSection(kind: kind.rawValue, title: kind.title, worktreeIds: rowIDs.map(\.rawValue)))
       case .repositoryGroup(let group):
-        let members = repos.map(\.id).filter { group.repositoryIDs.contains($0) }
+        // From the display order: a collapsed group has no member sections to read it from.
+        let members = structure.displayRepositoryIDs.map(\.rawValue)
+          .filter { group.repositoryIDs.contains($0) && listed.contains($0) }
         sections.append(
-          RemoteSection(kind: "group", title: group.name, collapsed: group.sidebarCollapsed, repositoryIds: members))
+          RemoteSection(
+            kind: "group", groupId: group.id.uuidString, title: group.name, collapsed: group.sidebarCollapsed,
+            repositoryIds: members))
       case .repository(let repositoryID, let groups):
         sidebarRows[repositoryID.rawValue] = groups.flatMap(\.rowIDs).map(\.rawValue)
         if !structure.groupedRepositoryIDs.contains(repositoryID) {
@@ -58,14 +62,16 @@ final class RemoteSnapshotSource {
         continue
       }
     }
-    // Repositories inside a collapsed group (or a collapsed section) render no
-    // rows in the sidebar; give the phone their non-hoisted rows in list order.
+    // Repositories inside a collapsed group have no section: the rows they would show.
     for index in repos.indices {
       repos[index].rowIds =
-        sidebarRows[repos[index].id] ?? repos[index].worktrees.map(\.id).filter { !hoisted.contains($0) }
+        sidebarRows[repos[index].id]
+        ?? state.sidebarRowIDs(of: RepositoryID(repos[index].id)).map(\.rawValue)
     }
+    @Shared(.sidebarSectionSort) var sectionSort: SidebarSectionSort
     return RemoteListMessage(
-      id: id, repos: repos, sections: sections, loadFailures: Self.loadFailures(state.loadFailuresByID))
+      id: id, repos: repos, sections: sections, canReorderRepositories: sectionSort.allowsReordering,
+      loadFailures: Self.loadFailures(state.loadFailuresByID))
   }
 
   /// `list.loadFailures`: the repositories whose load failed, by id.
@@ -106,12 +112,15 @@ final class RemoteSnapshotSource {
             canDeleteWorktree: RemoteWorktreeDeleteRejection.check(
               worktree: worktree, repository: repository, in: state,
               inFlight: deletions[worktree.id] != nil) == nil,
+            pinned: bucketID == .pinned,
             layout: layout(of: worktree.id)
           )
         },
         canCreateWorktree: Self.canCreateWorktree(
           isGitRepository: repository.isGitRepository,
-          isBeingRemoved: state.removingRepositoryIDs[repository.id] != nil)
+          isBeingRemoved: state.removingRepositoryIDs[repository.id] != nil),
+        isFolder: !repository.isGitRepository,
+        canReorderWorktrees: repository.isGitRepository && !state.sidebarNestWorktreesByBranch
       )
     }
     return RemoteSnapshotBuilder.build(repositories: Array(inputs))
@@ -451,6 +460,21 @@ final class RemoteSnapshotSource {
         return sized ? contentID : nil
       }
     )
+  }
+
+  // MARK: - Sidebar edits
+
+  /// Checks the edit and sends the actions the Mac's own sidebar would; the next `listMessage`
+  /// already shows the result.
+  func applySidebarEdit(_ edit: RemoteSidebarEdit) -> Result<Void, RemoteSidebarEditRejection> {
+    @Shared(.settingsFile) var settingsFile: SettingsFile
+    @Shared(.sidebarSectionSort) var sectionSort: SidebarSectionSort
+    let plan = RemoteSidebarEditPlan(
+      state: store.withState(\.repositories), groups: settingsFile.repositoryGroups, sectionSort: sectionSort,
+      newGroupID: UUID())
+    return plan.actions(for: edit).map { actions in
+      for action in actions { store.send(.repositories(action)) }
+    }
   }
 
   // MARK: - Delete worktree

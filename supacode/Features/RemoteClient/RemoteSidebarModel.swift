@@ -2,7 +2,8 @@ import Foundation
 import SupacodeSettingsShared
 
 /// The remote window's sidebar as plain values (СЛ1–СЛ3): `list.sections` in the host's order,
-/// repository rows by `rowIds`, and the load failures. Rows carry only plain values, so the
+/// repository rows by `rowIds`, and the load failures. Flat, as the local sidebar's sections: a
+/// group is its header, followed by its repositories. Rows carry only plain values, so the
 /// sidebar's leaf views can draw them without `Repository` / `Worktree` / `SidebarItemFeature`
 /// state (СЛ2). Tabs are not rows: they show in the tab strip above the terminal.
 nonisolated enum RemoteSidebarModel {
@@ -21,15 +22,21 @@ nonisolated enum RemoteSidebarModel {
     let canDelete: Bool
     /// The worktree's custom title (СЛ2), nil when it has none.
     var title: String?
+    var isPinned = false
+    var isFolder = false
+    /// The host answers `worktree.pin` and `worktree.unpin`.
+    var canPin = false
   }
 
   enum Section: Equatable, Identifiable, Sendable {
     /// `active` or `pinned`: rows of any repository.
     case highlight(kind: String, title: String, rows: [Row])
-    /// A repository group header and its repositories; `collapsed` is the Mac's state, a hint.
-    /// `memberIDs` are the repository ids as the host sent them, before the filter: the section's
-    /// identity does not change while the filter drops members.
-    case group(title: String, collapsed: Bool, repositories: [Repository], memberIDs: [String])
+    /// A group header. `repositoryIDs` are the members as the host sent them, before the filter;
+    /// `sidebarCollapsed` is how this window shows the group.
+    case group(RepositoryGroup)
+    /// A group header of a host without sidebar edits: only its name and how many repositories
+    /// show under it. `memberIDs` as the host sent them, so the identity outlives the filter.
+    case plainGroup(title: String, count: Int, memberIDs: [String])
     case repository(Repository)
     /// A repository the Mac could not read (`loadFailures`).
     case loadFailure(repositoryID: String, message: String)
@@ -37,8 +44,9 @@ nonisolated enum RemoteSidebarModel {
     var id: String {
       switch self {
       case .highlight(let kind, _, _): "highlight:\(kind)"
+      case .group(let group): "group:\(group.id.uuidString)"
       // Two groups may share a title; a repository is in one group only.
-      case .group(let title, _, _, let memberIDs): "group:\(title)|\(memberIDs.joined(separator: ","))"
+      case .plainGroup(let title, _, let memberIDs): "group:\(title)|\(memberIDs.joined(separator: ","))"
       case .repository(let repository): "repository:\(repository.id)"
       case .loadFailure(let repositoryID, _): "loadFailure:\(repositoryID)"
       }
@@ -48,9 +56,8 @@ nonisolated enum RemoteSidebarModel {
     var rows: [Row] {
       switch self {
       case .highlight(_, _, let rows): rows
-      case .group(_, _, let repositories, _): repositories.flatMap(\.rows)
       case .repository(let repository): repository.rows
-      case .loadFailure: []
+      case .group, .plainGroup, .loadFailure: []
       }
     }
   }
@@ -60,6 +67,95 @@ nonisolated enum RemoteSidebarModel {
     let name: String
     let canCreateWorktree: Bool
     let rows: [Row]
+    var isGrouped = false
+    /// Its worktrees can be dragged into another order now (never while filtering).
+    var canReorderRows = false
+
+    /// The rows as the Mac keeps them apart: main, pinned and the rest. A row moves only inside
+    /// its own run, and never in the main worktree's.
+    var runs: [RowRun] {
+      var runs: [RowRun] = []
+      for row in rows {
+        if let index = runs.firstIndex(where: { $0.status == row.status }) {
+          runs[index].rows.append(row)
+        } else {
+          runs.append(RowRun(status: row.status, rows: [row]))
+        }
+      }
+      guard canReorderRows else { return runs }
+      for index in runs.indices {
+        runs[index].isReorderable =
+          ["pinned", "unpinned"].contains(runs[index].status) && runs[index].rows.count > 1
+      }
+      return runs
+    }
+  }
+
+  struct RowRun: Equatable, Identifiable, Sendable {
+    let status: String
+    var rows: [Row]
+    var isReorderable = false
+
+    var id: String { status }
+  }
+
+  /// The host's groups, for the Move to Group menu; empty from a host without sidebar edits.
+  static func groups(_ list: RemoteClientList) -> [RepositoryGroup] {
+    list.sections.compactMap(group)
+  }
+
+  private static func group(_ section: RemoteClientSection) -> RepositoryGroup? {
+    guard section.kind == "group", let id = section.groupId.flatMap(UUID.init(uuidString:)) else { return nil }
+    return RepositoryGroup(
+      id: id, name: section.title ?? "", repositoryIDs: Set(section.repositoryIds ?? []),
+      sidebarCollapsed: section.collapsed ?? false)
+  }
+
+  /// What a drag of one section to `destination` asks the host for, by the local sidebar's rules
+  /// (`SidebarStructure.nativeGroupDrop`, `nativeRepositoryDrop`): a group goes before the next
+  /// group header; a repository goes next to a repository and takes its group.
+  static func sectionMove(
+    _ sections: [Section], offsets: IndexSet, destination: Int, canReorderRepositories: Bool
+  ) -> RemoteSidebarEdit? {
+    guard offsets.count == 1, let source = offsets.first, sections.indices.contains(source),
+      (0...sections.count).contains(destination)
+    else { return nil }
+    switch sections[source] {
+    case .group(let group):
+      let target = sections.dropFirst(destination).compactMap { section -> UUID? in
+        guard case .group(let other) = section, other.id != group.id else { return nil }
+        return other.id
+      }.first
+      return .moveGroup(group.id, before: target)
+    case .repository(let repository):
+      guard canReorderRepositories,
+        let (target, after) = repositoryTarget(sections, destination: destination), target != repository.id
+      else { return nil }
+      return .moveRepository(repository.id, target: target, after: after)
+    case .highlight, .plainGroup, .loadFailure:
+      return nil
+    }
+  }
+
+  private static func repositoryTarget(
+    _ sections: [Section], destination: Int
+  ) -> (id: String, after: Bool)? {
+    func repositoryID(_ section: Section) -> String? {
+      guard case .repository(let repository) = section else { return nil }
+      return repository.id
+    }
+    if destination < sections.count, let id = repositoryID(sections[destination]) { return (id, false) }
+    if let id = sections.prefix(destination).reversed().lazy.compactMap(repositoryID).first { return (id, true) }
+    return sections.dropFirst(destination).lazy.compactMap(repositoryID).first.map { ($0, false) }
+  }
+
+  /// What a drag of one worktree row inside its run asks the host for.
+  static func rowMove(_ run: RowRun, offsets: IndexSet, destination: Int) -> RemoteSidebarEdit? {
+    guard run.isReorderable, offsets.count == 1, let source = offsets.first, run.rows.indices.contains(source),
+      (0...run.rows.count).contains(destination), destination != source, destination != source + 1
+    else { return nil }
+    let target = run.rows.indices.contains(destination) ? run.rows[destination].id : nil
+    return .moveWorktree(run.rows[source].id, before: target)
   }
 
   /// The Select Worktree N chord each row shows while ⌘ or ⌃ is held (НП4), by row id. `rowIDs`
@@ -86,8 +182,12 @@ nonisolated enum RemoteSidebarModel {
   /// `SidebarFilter` rules (substring, or a few typos for a longer query; same as Android and web).
   /// While filtering, a repository, group or highlight left with no row is dropped; unfiltered, an
   /// empty repository stays (its header offers New Worktree). Load failures follow the sections.
+  /// `expansion` is what the window's user chose per group; a group not in it shows as on the Mac.
+  /// While filtering every group is expanded.
   /// A list with no `sections` (an older host) shows every repository with all its worktrees.
-  static func sections(_ list: RemoteClientList, filter: String) -> [Section] {
+  static func sections(
+    _ list: RemoteClientList, filter: String, expansion: [RepositoryGroup.ID: Bool] = [:]
+  ) -> [Section] {
     let index = Index(list, filter: filter)
     var result: [Section] = []
     var seen = Set<String>()
@@ -108,12 +208,17 @@ nonisolated enum RemoteSidebarModel {
         append(.highlight(kind: section.kind, title: section.title ?? section.kind, rows: rows))
       case "group":
         let memberIDs = section.repositoryIds ?? []
-        let repositories = memberIDs.compactMap { index.repository($0) }
+        let repositories = memberIDs.compactMap { index.repository($0, isGrouped: true) }
         guard !index.isFiltering || !repositories.isEmpty else { continue }
-        append(
-          .group(
-            title: section.title ?? "", collapsed: section.collapsed ?? false, repositories: repositories,
-            memberIDs: memberIDs))
+        if var group = group(section) {
+          group.sidebarCollapsed =
+            !index.isFiltering && !(expansion[group.id] ?? !group.sidebarCollapsed)
+          append(.group(group))
+          if group.sidebarCollapsed { continue }
+        } else {
+          append(.plainGroup(title: section.title ?? "", count: repositories.count, memberIDs: memberIDs))
+        }
+        for repository in repositories { append(.repository(repository)) }
       case "repository":
         append(section.repositoryId.flatMap { index.repository($0) }.map(Section.repository))
       default:
@@ -132,6 +237,7 @@ nonisolated enum RemoteSidebarModel {
     let repositories: [String: RemoteClientRepository]
     /// Nil means no filter.
     let filter: SidebarFilter?
+    let canPin: Bool
 
     var isFiltering: Bool { filter != nil }
 
@@ -147,6 +253,7 @@ nonisolated enum RemoteSidebarModel {
       self.worktrees = worktrees
       self.repositories = repositories
       self.filter = SidebarFilter(query: filter)
+      self.canPin = list.canEditSidebar
     }
 
     /// The row of a worktree id that resolves and passes the filter.
@@ -164,20 +271,24 @@ nonisolated enum RemoteSidebarModel {
         isWorking: worktree.working,
         agents: worktree.tabs.flatMap(\.agents),
         canDelete: worktree.canDeleteWorktree,
-        title: worktree.title
+        title: worktree.title,
+        isPinned: worktree.pinned,
+        isFolder: repository.isFolder,
+        canPin: canPin
       )
     }
 
     /// The repository with its rows (`rowIDs`, default its `rowIds`); nil when unknown, or when
     /// filtering left it no row.
-    func repository(_ repositoryID: String, rowIDs: [String]? = nil) -> Repository? {
+    func repository(_ repositoryID: String, rowIDs: [String]? = nil, isGrouped: Bool = false) -> Repository? {
       guard let repository = repositories[repositoryID] else { return nil }
       let rows = (rowIDs ?? repository.rowIds).compactMap { id in
         worktrees[id]?.repository.id == repositoryID ? row(id) : nil
       }
       guard !isFiltering || !rows.isEmpty else { return nil }
       return Repository(
-        id: repository.id, name: repository.name, canCreateWorktree: repository.canCreateWorktree, rows: rows)
+        id: repository.id, name: repository.name, canCreateWorktree: repository.canCreateWorktree, rows: rows,
+        isGrouped: isGrouped, canReorderRows: repository.canReorderWorktrees && !isFiltering)
     }
 
     private func matches(_ worktree: RemoteClientWorktree, in repository: RemoteClientRepository) -> Bool {

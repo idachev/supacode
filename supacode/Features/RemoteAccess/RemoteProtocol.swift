@@ -48,10 +48,18 @@ nonisolated struct RemoteInboundMessage: Decodable, Equatable, Sendable {
   var rows: RemoteLenientInt?
   /// `conn.open` from the relay: the phone is on the Mac's network.
   var sameNetwork: Bool?
-  /// `worktree.new`: the repository to create the worktree in (`repos[].id`).
+  /// `worktree.new`: the repository to create the worktree in (`repos[].id`); the sidebar edits
+  /// (`RemoteSidebarEdit`): the repository to move or group.
   var repositoryId: RemoteLenientString?
-  /// `worktree.new`: the branch name (required, trimmed by the host).
+  /// `worktree.new`: the branch name; `group.new`, `group.rename`: the group's name (required,
+  /// trimmed by the host).
   var name: RemoteLenientString?
+  /// Sidebar edits: the group to act on or to put a repository in (`sections[].groupId`).
+  var groupId: RemoteLenientString?
+  /// Sidebar edits: the row the moved one goes next to.
+  var targetId: RemoteLenientString?
+  /// `repository.move`: `before` or `after` the target.
+  var position: RemoteLenientString?
   /// `attach`: `true` keeps the connection's other attachments; without it
   /// (or `false`) every other attachment of that connection is detached.
   var keep: Bool?
@@ -284,7 +292,7 @@ nonisolated struct RemoteResizeWaits {
 nonisolated enum RemoteCapability {
   static let all = [
     "attach.keep", "watch", "layout", "tab.close", "pane.split", "pane.close", "resize.hold",
-    "image.paste",
+    "image.paste", "sidebar.edit",
   ]
 }
 
@@ -410,6 +418,10 @@ nonisolated struct RemoteListMessage: Encodable, Equatable, Sendable {
   var sections: [RemoteSection] = []
   /// This host answers `worktrees.refresh`; always true on a host that sends it.
   var canRefreshWorktrees = true
+  /// This host answers the sidebar edits (`RemoteSidebarEdit`); always true on a host that sends it.
+  var canEditSidebar = true
+  /// Repositories can be dragged into another order: the Mac does not sort them by name.
+  var canReorderRepositories = false
   /// Repositories whose load failed (not in `repos`); omitted when empty.
   var loadFailures: [RemoteLoadFailure] = []
 
@@ -421,11 +433,13 @@ nonisolated struct RemoteListMessage: Encodable, Equatable, Sendable {
     try container.encode(repos, forKey: .repos)
     try container.encode(sections, forKey: .sections)
     try container.encode(canRefreshWorktrees, forKey: .canRefreshWorktrees)
+    try container.encode(canEditSidebar, forKey: .canEditSidebar)
+    try container.encode(canReorderRepositories, forKey: .canReorderRepositories)
     if !loadFailures.isEmpty { try container.encode(loadFailures, forKey: .loadFailures) }
   }
 
   private enum CodingKeys: String, CodingKey {
-    case t, id, repos, sections, canRefreshWorktrees, loadFailures
+    case t, id, repos, sections, canRefreshWorktrees, canEditSidebar, canReorderRepositories, loadFailures
   }
 }
 
@@ -500,6 +514,8 @@ nonisolated struct RemoteWorktreeDeleteMessage: Encodable, Equatable, Sendable {
 /// or an ungrouped `repository`. Absent fields are omitted on the wire.
 nonisolated struct RemoteSection: Encodable, Equatable, Sendable {
   let kind: String
+  /// A `group`'s id, for the sidebar edits.
+  var groupId: String?
   var title: String?
   var collapsed: Bool?
   var worktreeIds: [String]?
@@ -519,6 +535,11 @@ nonisolated struct RemoteRepository: Encodable, Equatable, Sendable {
   /// Whether a client may send `worktree.new` for this repository: a git
   /// repository (local or ssh) that is not being removed.
   var canCreateWorktree = false
+  /// A plain folder, not a git repository: its one row is the folder itself.
+  var isFolder = false
+  /// Whether a client may send `worktree.move` here: the Mac does not nest
+  /// the repository's worktrees by branch, which fixes their order.
+  var canReorderWorktrees = false
 }
 
 nonisolated struct RemoteWorktree: Encodable, Equatable, Sendable {
@@ -533,6 +554,8 @@ nonisolated struct RemoteWorktree: Encodable, Equatable, Sendable {
   /// Whether a client may send `worktree.delete` for this worktree
   /// (`RemoteWorktreeDeleteRejection.check`); absent on old hosts.
   var canDeleteWorktree = false
+  /// Pinned on the Mac. `status` does not say it for a main worktree.
+  var pinned = false
   /// The arrangement of the tabs into panes and splits; omitted when the
   /// worktree has no terminal tab.
   var layout: RemoteLayout?

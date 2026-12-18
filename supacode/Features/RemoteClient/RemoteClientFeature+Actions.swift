@@ -15,6 +15,7 @@ extension RemoteClientFeature {
     static let newTerminal: Duration = .seconds(15)
     /// `tab.close` and `pane.close`.
     static let close: Duration = .seconds(10)
+    static let sidebarEdit: Duration = .seconds(10)
   }
 
   /// `busyRequests` keys: the message type, then `:` and its subject (a worktree, pane, tab or
@@ -72,7 +73,7 @@ extension RemoteClientFeature {
 
     case .filterChanged(let text):
       state.filterText = text
-      state.sidebarSections = state.list.map { RemoteSidebarModel.sections($0, filter: text) } ?? []
+      rebuildSidebar(&state)
       return .none
 
     case .tabSelected(let paneID, let tabID):
@@ -157,7 +158,8 @@ extension RemoteClientFeature {
   /// selections from replies, and the projection.
   func listChanged(_ list: RemoteClientList, state: inout State) -> Effect<Action> {
     state.list = list
-    state.sidebarSections = RemoteSidebarModel.sections(list, filter: state.filterText)
+    startGroupExpansion(&state)
+    rebuildSidebar(&state)
     let worktrees = state.worktrees
     let ids = Set(worktrees.map(\.id))
     if let pending = state.pendingWorktreeID, ids.contains(pending) {
@@ -380,7 +382,7 @@ extension RemoteClientFeature {
     request(key: RequestKey.make(type, subject), type, fields, ints: ints, timeout: timeout, state: &state)
   }
 
-  private func request(
+  func request(
     key: String, _ type: String, _ fields: [String: String], ints: [String: Int] = [:],
     timeout: Duration, state: inout State
   ) -> Effect<Action> {
@@ -496,7 +498,8 @@ extension RemoteClientFeature {
     case "tab.close": "Could Not Close the Tab"
     case "pane.split": "Could Not Split the Pane"
     case "pane.close": "Could Not Close the Pane"
-    default: "The Request Failed"
+    default:
+      RemoteSidebarEdit.MessageType(rawValue: type) == nil ? "The Request Failed" : "Could Not Change the Sidebar"
     }
   }
 

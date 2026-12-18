@@ -28,6 +28,13 @@ struct RemoteClientSidebarTests {
 
   private static func ids(_ sections: [Model.Section]) -> [String] { sections.map(\.id) }
 
+  private static func grouped(_ sections: [Model.Section]) -> [String] {
+    sections.compactMap {
+      guard case .repository(let repository) = $0, repository.isGrouped else { return nil }
+      return repository.id
+    }
+  }
+
   private static func rowIDs(_ sections: [Model.Section]) -> [[String]] {
     sections.map { $0.rows.map(\.id) }
   }
@@ -50,21 +57,19 @@ struct RemoteClientSidebarTests {
 
   @Test func sectionsFollowTheHostsOrder() {
     let sections = Model.sections(Self.fullList, filter: "")
-    #expect(Self.ids(sections) == ["highlight:active", "highlight:pinned", "group:Work|A,B", "repository:C"])
-    guard case .group(let title, let collapsed, let repositories, let memberIDs) = sections[2] else {
-      Issue.record("expected the group third")
-      return
-    }
-    #expect(title == "Work")
-    #expect(collapsed)
-    #expect(repositories.map(\.id) == ["A", "B"])
-    #expect(memberIDs == ["A", "B"])
+    #expect(
+      Self.ids(sections) == [
+        "highlight:active", "highlight:pinned", "group:Work|A,B", "repository:A", "repository:B", "repository:C",
+      ])
+    // A host without sidebar edits: a plain header, always expanded.
+    #expect(sections[2] == .plainGroup(title: "Work", count: 2, memberIDs: ["A", "B"]))
+    #expect(Self.grouped(sections) == ["A", "B"])
     #expect(sections[0] == .highlight(kind: "active", title: "Active", rows: sections[0].rows))
   }
 
   @Test func repositoryRowsComeFromRowIdsWithoutHoistedOnes() {
     let sections = Model.sections(Self.fullList, filter: "")
-    #expect(Self.rowIDs(sections) == [["b2"], ["a2"], ["a1", "a3", "b1"], ["c1"]])
+    #expect(Self.rowIDs(sections) == [["b2"], ["a2"], [], ["a1", "a3"], ["b1"], ["c1"]])
     let row = sections[1].rows[0]
     #expect(row.repositoryID == "A")
     #expect(row.repositoryName == "A")
@@ -78,7 +83,7 @@ struct RemoteClientSidebarTests {
     list.repos[2].rowIds = ["pending:x", "c1"]
     list.sections[0].worktreeIds = ["pending:y", "b2"]
     let sections = Model.sections(list, filter: "")
-    #expect(Self.rowIDs(sections) == [["b2"], ["a2"], ["a1", "a3", "b1"], ["c1"]])
+    #expect(Self.rowIDs(sections) == [["b2"], ["a2"], [], ["a1", "a3"], ["b1"], ["c1"]])
   }
 
   @Test func loadFailuresBecomeSections() {
@@ -86,7 +91,7 @@ struct RemoteClientSidebarTests {
     list.loadFailures = [RemoteClientLoadFailure(repositoryId: "D", message: "not a git repository")]
     let sections = Model.sections(list, filter: "")
     #expect(sections.last == .loadFailure(repositoryID: "D", message: "not a git repository"))
-    #expect(sections.count == 5)
+    #expect(sections.count == 7)
   }
 
   @Test func theFilterMatchesRepoWorktreeBranchAndTabTitle() {
@@ -143,7 +148,7 @@ struct RemoteClientSidebarTests {
     var list = Self.fullList
     list.sections.insert(RemoteClientSection(kind: "future", title: "Later", worktreeIds: ["a1"]), at: 1)
     let sections = Model.sections(list, filter: "")
-    #expect(Self.ids(sections) == ["highlight:active", "highlight:pinned", "group:Work|A,B", "repository:C"])
+    #expect(Self.ids(sections) == Self.ids(Model.sections(Self.fullList, filter: "")))
   }
 
   @Test func aListWithoutSectionsShowsEveryRepository() {
@@ -155,11 +160,7 @@ struct RemoteClientSidebarTests {
     let unfiltered = Model.sections(Self.fullList, filter: "")
     // `a1` is only in repository A: B drops out of the group, the group stays.
     let filtered = Model.sections(Self.fullList, filter: "a1")
-    guard case .group(_, _, let repositories, _) = filtered.first(where: { $0.id.hasPrefix("group:") }) else {
-      Issue.record("expected the group to stay")
-      return
-    }
-    #expect(repositories.map(\.id) == ["A"])
+    #expect(Self.grouped(filtered) == ["A"])
     #expect(filtered.first { $0.id.hasPrefix("group:") }?.id == unfiltered.first { $0.id.hasPrefix("group:") }?.id)
   }
 
@@ -169,9 +170,99 @@ struct RemoteClientSidebarTests {
       RemoteClientSection(kind: "group", title: "Work", repositoryIds: ["A"]),
       RemoteClientSection(kind: "group", title: "Work", repositoryIds: ["B"]),
     ]
-    #expect(Self.ids(Model.sections(list, filter: "")) == ["group:Work|A", "group:Work|B"])
+    #expect(
+      Self.ids(Model.sections(list, filter: "")) == [
+        "group:Work|A", "repository:A", "group:Work|B", "repository:B",
+      ])
     // The filter drops A's rows: the second keeps its own id, the first is gone.
-    #expect(Self.ids(Model.sections(list, filter: "b1")) == ["group:Work|B"])
+    #expect(Self.ids(Model.sections(list, filter: "b1")) == ["group:Work|B", "repository:B"])
+  }
+
+  // MARK: - Groups and moves
+
+  private static let work = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
+  private static let play = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000002")!
+
+  /// `fullList` from a host with sidebar edits: Work (A, B), an empty Play, then C and D.
+  private static func editable(collapsed: Bool = false) -> RemoteClientList {
+    var list = fullList
+    list.canEditSidebar = true
+    list.canReorderRepositories = true
+    list.repos.append(repo("D", worktrees: [worktree("d1")]))
+    list.sections = [
+      RemoteClientSection(
+        kind: "group", groupId: work.uuidString, title: "Work", collapsed: collapsed, repositoryIds: ["A", "B"]),
+      RemoteClientSection(
+        kind: "group", groupId: play.uuidString, title: "Play", collapsed: false, repositoryIds: []),
+      RemoteClientSection(kind: "repository", repositoryId: "C"),
+      RemoteClientSection(kind: "repository", repositoryId: "D"),
+    ]
+    return list
+  }
+
+  @Test func aGroupShowsAsOnTheMacUntilTheUserChoosesHere() {
+    let workID = "group:\(Self.work.uuidString)"
+    let playID = "group:\(Self.play.uuidString)"
+    let open = [workID, "repository:A", "repository:B", playID, "repository:C", "repository:D"]
+    let closed = [workID, playID, "repository:C", "repository:D"]
+    #expect(Self.ids(Model.sections(Self.editable(), filter: "")) == open)
+    let collapsed = Self.editable(collapsed: true)
+    #expect(Self.ids(Model.sections(collapsed, filter: "")) == closed)
+    #expect(Self.ids(Model.sections(collapsed, filter: "", expansion: [Self.work: true])) == open)
+    #expect(Self.ids(Model.sections(Self.editable(), filter: "", expansion: [Self.work: false])) == closed)
+    // A match inside a collapsed group shows.
+    #expect(Self.ids(Model.sections(collapsed, filter: "a1")) == [workID, "repository:A"])
+    #expect(Model.groups(collapsed).map(\.name) == ["Work", "Play"])
+    #expect(Model.groups(Self.fullList).isEmpty)
+  }
+
+  @Test func aDraggedSectionGoesWhereTheLocalSidebarWouldPutIt() {
+    // 0 Work, 1 A, 2 B, 3 Play, 4 C, 5 D
+    let sections = Model.sections(Self.editable(), filter: "")
+    func move(_ source: Int, _ destination: Int, reorder: Bool = true) -> RemoteSidebarEdit? {
+      Model.sectionMove(sections, offsets: [source], destination: destination, canReorderRepositories: reorder)
+    }
+    #expect(move(3, 0) == .moveGroup(Self.play, before: Self.work))
+    #expect(move(0, 6) == .moveGroup(Self.work, before: nil))
+    #expect(move(4, 1) == .moveRepository("C", target: "A", after: false))
+    // Under the last member, above the next header: still in Work.
+    #expect(move(4, 3) == .moveRepository("C", target: "B", after: true))
+    #expect(move(4, 6) == .moveRepository("C", target: "D", after: true))
+    #expect(move(4, 4) == nil)
+    #expect(move(4, 1, reorder: false) == nil)
+    // Groups have their own order, which sorting repositories by name does not touch.
+    #expect(move(3, 0, reorder: false) == .moveGroup(Self.play, before: Self.work))
+    #expect(move(9, 0) == nil)
+  }
+
+  @Test func rowsMoveOnlyInsideTheirRun() {
+    func row(_ id: String, _ status: String) -> RemoteClientWorktree {
+      var worktree = Self.worktree(id)
+      worktree.status = status
+      return worktree
+    }
+    var repository = Self.repo(
+      "R",
+      worktrees: [
+        row("m", "main"), row("p1", "pinned"), row("p2", "pinned"), row("u1", "unpinned"), row("u2", "unpinned"),
+        row("u3", "unpinned"),
+      ])
+    func runs(_ repository: RemoteClientRepository, filter: String = "") -> [Model.RowRun] {
+      guard case .repository(let shown) = Model.sections(RemoteClientList(repos: [repository]), filter: filter).first
+      else { return [] }
+      return shown.runs
+    }
+    #expect(runs(repository).allSatisfy { !$0.isReorderable })
+    repository.canReorderWorktrees = true
+    let shown = runs(repository)
+    #expect(shown.map { $0.rows.map(\.id) } == [["m"], ["p1", "p2"], ["u1", "u2", "u3"]])
+    #expect(shown.map(\.isReorderable) == [false, true, true])
+    #expect(Model.rowMove(shown[2], offsets: [2], destination: 0) == .moveWorktree("u3", before: "u1"))
+    #expect(Model.rowMove(shown[2], offsets: [0], destination: 3) == .moveWorktree("u1", before: nil))
+    #expect(Model.rowMove(shown[2], offsets: [1], destination: 2) == nil)
+    #expect(Model.rowMove(shown[0], offsets: [0], destination: 0) == nil)
+    // Hidden rows would make a drop position ambiguous.
+    #expect(runs(repository, filter: "b-").allSatisfy { !$0.isReorderable })
   }
 
   // MARK: - Shortcut hints (НП4)

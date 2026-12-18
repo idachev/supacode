@@ -338,7 +338,7 @@ final class RemoteHostRouter {
     case "resize":
       resize(connID: connID, message: message)
     default:
-      replyError(connID, id: message.id, "unknown message type: \(message.t)")
+      editSidebar(connID: connID, message: message)
     }
   }
 
@@ -1243,6 +1243,24 @@ final class RemoteHostRouter {
 
   private func replyLayoutError(_ connID: String, id: Int?, _ rejection: RemoteLayoutActionRejection) {
     replyError(connID, id: id, rejection.message, code: rejection.code)
+  }
+
+  // MARK: - Sidebar edits
+
+  /// Changes the sidebar's arrangement and answers with the `list` that already shows it, so the
+  /// client does not wait for the next pushed one. The edits are the last message types: any other
+  /// is unknown.
+  private func editSidebar(connID: String, message: RemoteInboundMessage) {
+    guard let type = RemoteSidebarEdit.MessageType(rawValue: message.t) else {
+      replyError(connID, id: message.id, "unknown message type: \(message.t)")
+      return
+    }
+    switch RemoteSidebarEdit.resolve(type, message).flatMap(source.applySidebarEdit) {
+    case .success:
+      replyList(connID, source.listMessage(id: message.id))
+    case .failure(let rejection):
+      replyError(connID, id: message.id, rejection.message, code: rejection.code)
+    }
   }
 
   // MARK: - New worktree

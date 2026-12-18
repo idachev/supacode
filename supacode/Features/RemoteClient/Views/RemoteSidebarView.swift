@@ -30,6 +30,19 @@ struct RemoteSidebarView: View {
     let busy = store.busyRequests
     // Repository id → the name of the worktree `worktree.new` is creating there.
     let creating = store.creatingWorktrees.mapValues(\.name)
+    let canEdit = store.list?.canEditSidebar == true
+    let repositoryIDs = Set(store.list?.repos.map(\.id) ?? [])
+    // No reordering while filtered: the hidden sections would make a drop position ambiguous.
+    let moveSections: ((IndexSet, Int) -> Void)? =
+      canEdit && SidebarFilter(query: store.filterText) == nil
+      ? { offsets, destination in
+        guard
+          let edit = RemoteSidebarModel.sectionMove(
+            sections, offsets: offsets, destination: destination,
+            canReorderRepositories: store.list?.canReorderRepositories == true)
+        else { return }
+        store.send(.sidebarEdited(edit))
+      } : nil
     let selectedID = store.selectedWorktreeID
     let selection = Binding<String?>(
       get: { selectedID },
@@ -41,9 +54,13 @@ struct RemoteSidebarView: View {
     List(selection: selection) {
       ForEach(sections) { section in
         RemoteSidebarSectionView(
-          section: section, busyRequests: busy, creatingWorktrees: creating, hideSubtitleOnMatch: hideSubtitleOnMatch,
-          shortcutHints: shortcutHints, store: store)
+          section: section, groups: store.sidebarGroups, repositoryIDs: repositoryIDs, canEdit: canEdit,
+          busyRequests: busy, creatingWorktrees: creating, hideSubtitleOnMatch: hideSubtitleOnMatch,
+          shortcutHints: shortcutHints, store: store
+        )
+        .itemProvider { dragItem(section) }
       }
+      .onMove(perform: moveSections)
     }
     .listStyle(.sidebar)
     .overlay {
@@ -66,18 +83,53 @@ struct RemoteSidebarView: View {
       .padding(.vertical, 6)
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if store.list?.canRefreshWorktrees == true {
-        RemoteSidebarRefreshButton(
-          isBusy: busy.contains(RemoteClientFeature.RequestKey.make("worktrees.refresh", nil))
-        ) {
-          store.send(.refreshTapped)
+      let canRefresh = store.list?.canRefreshWorktrees == true
+      if canRefresh || canEdit {
+        HStack {
+          if canRefresh {
+            RemoteSidebarRefreshButton(
+              isBusy: busy.contains(RemoteClientFeature.RequestKey.make("worktrees.refresh", nil))
+            ) {
+              store.send(.refreshTapped)
+            }
+          }
+          Spacer()
+          if canEdit {
+            RepositoryGroupCreateButton { store.send(.groupCreation(.request())) }
+              .labelStyle(.iconOnly)
+              .buttonStyle(.borderless)
+          }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
       }
     }
+    .modifier(
+      RepositoryGroupNamePrompt(draft: store.groupDraft) {
+        store.send(.groupCreation($0))
+      }
+    )
     // No connection (БН3): the rows show the last list, and the whole sidebar dims until the Mac
     // answers again.
     .opacity(store.isLinkDown ? 0.5 : 1)
   }
+
+  private func dragItem(_ section: RemoteSidebarModel.Section) -> NSItemProvider? {
+    switch section {
+    case .group(let group):
+      RepositoryGroupOrderDragItem(groupID: group.id).itemProvider()
+    case .repository(let repository):
+      RepositoryGroupDragItem(repositoryID: repository.id, hostID: store.dragHostID).itemProvider()
+    case .highlight, .plainGroup, .loadFailure:
+      nil
+    }
+  }
+}
+
+extension RemoteClientFeature.State {
+  /// Marks a dragged repository as this Mac's. Never nil, which means the local sidebar: an old
+  /// relay lists no hosts.
+  fileprivate var dragHostID: String { selectedHostID ?? "" }
 }
 
 /// One section of the Mac's sidebar.
@@ -86,6 +138,11 @@ private struct RemoteSidebarSectionView: View {
   static let groupMemberIndent: CGFloat = 12
 
   let section: RemoteSidebarModel.Section
+  let groups: [RepositoryGroup]
+  /// Every repository of the Mac that can be dragged here.
+  let repositoryIDs: Set<String>
+  /// The Mac takes sidebar edits.
+  let canEdit: Bool
   let busyRequests: Set<String>
   /// Repository id → the name of the worktree being created there.
   let creatingWorktrees: [String: String]
@@ -108,15 +165,22 @@ private struct RemoteSidebarSectionView: View {
         }
         .appFontInheriting(.subheadline, weight: .semibold)
       }
-    case .group(let title, _, let repositories, _):
-      RemoteSidebarGroupRow(title: title, count: repositories.count)
-        // Stable, and never a worktree row's id.
+      .moveDisabled(true)
+    case .group(let group):
+      RepositoryGroupHeader(
+        group: group, surface: .sidebar, repositoryIDs: repositoryIDs, hostID: store.dragHostID,
+        moveAll: { store.send(.sidebarEdited(.fillGroup(group.id))) },
+        send: { store.send(.groupChanged($0)) }
+      )
+      .selectionDisabled()
+      // Stable, and never a worktree row's id.
+      .id("groupHeader:\(section.id)")
+    case .plainGroup(let title, let count, _):
+      RemoteSidebarGroupRow(title: title, count: count)
+        .moveDisabled(true)
         .id("groupHeader:\(section.id)")
-      ForEach(repositories) { repository in
-        repositorySection(repository, indent: Self.groupMemberIndent)
-      }
     case .repository(let repository):
-      repositorySection(repository, indent: 0)
+      repositorySection(repository, indent: repository.isGrouped ? Self.groupMemberIndent : 0)
     case .loadFailure(_, let message):
       Section {
         Label {
@@ -132,26 +196,54 @@ private struct RemoteSidebarSectionView: View {
       } header: {
         EmptyView()
       }
+      .moveDisabled(true)
     }
   }
 
   private func repositorySection(_ repository: RemoteSidebarModel.Repository, indent: CGFloat) -> some View {
     let createKey = RemoteClientFeature.RequestKey.make("worktree.new", repository.id)
     return Section {
-      ForEach(repository.rows) { row in
-        rowView(row, isHighlighted: false)
-          .padding(.leading, indent)
+      ForEach(repository.runs) { run in
+        ForEach(run.rows) { row in
+          rowView(row, isHighlighted: false)
+            .padding(.leading, indent)
+            .moveDisabled(!run.isReorderable)
+        }
+        .onMove(
+          perform: run.isReorderable
+            ? { offsets, destination in
+              guard let edit = RemoteSidebarModel.rowMove(run, offsets: offsets, destination: destination)
+              else { return }
+              store.send(.sidebarEdited(edit))
+            } : nil)
       }
       // Until the list holds the new worktree: the Mac may take a while to create it.
       if let name = creatingWorktrees[repository.id] {
         RemoteCreatingWorktreeRow(name: name)
           .padding(.leading, indent)
+          .moveDisabled(true)
       }
     } header: {
       RepoSectionHeaderView(name: repository.name, customTitle: nil, color: nil, isRemoving: false)
         .padding(.leading, indent)
+        .contentShape(.dragPreview, .rect)
     }
     .sectionActions {
+      if canEdit {
+        Menu {
+          RepositoryGroupPickerMenu(
+            repositoryID: repository.id, groups: groups,
+            requestCreation: { store.send(.groupCreation(.request($0))) },
+            send: { store.send(.groupChanged($0)) })
+        } label: {
+          Image(systemName: "ellipsis")
+            .accessibilityLabel("Options")
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.secondaryToolbar)
+        .help("Options for \(repository.name)")
+      }
       if repository.canCreateWorktree {
         RemoteNewWorktreeButton(repositoryName: repository.name, isBusy: busyRequests.contains(createKey)) {
           store.send(.newWorktreeTapped(repositoryID: repository.id))
@@ -177,8 +269,8 @@ private struct RemoteSidebarSectionView: View {
   }
 }
 
-/// A repository group of the Mac: its name and how many repositories show under it. The Mac's
-/// collapsed state is not mirrored; the group always shows its repositories.
+/// A repository group of a Mac without sidebar edits: its name and how many repositories show
+/// under it. It always shows its repositories.
 private struct RemoteSidebarGroupRow: View {
   let title: String
   let count: Int
@@ -269,6 +361,17 @@ private struct RemoteSidebarRow: View, Equatable {
     .listRowInsets(.trailing, 4)
     .listRowInsets(.vertical, 6)
     .contextMenu {
+      if row.canPin {
+        let noun = row.isFolder ? "Folder" : "Worktree"
+        if row.isPinned {
+          Button("Unpin \(noun)", systemImage: "pin.slash") { store.send(.sidebarEdited(.unpinWorktree(row.id))) }
+            .help("Unpin it on the Mac")
+        } else {
+          Button("Pin \(noun)", systemImage: "pin") { store.send(.sidebarEdited(.pinWorktree(row.id))) }
+            .help("Pin it on the Mac")
+        }
+        Divider()
+      }
       if row.canDelete {
         Button("Delete Worktree…", systemImage: "trash", role: .destructive) {
           store.send(.deleteWorktreeTapped(worktreeID: row.id))
@@ -367,9 +470,6 @@ private struct RemoteSidebarRefreshButton: View {
           .controlSize(.small)
           .accessibilityLabel("Refreshing worktrees")
       }
-      Spacer()
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 6)
   }
 }
