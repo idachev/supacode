@@ -971,7 +971,6 @@ extension RepositoriesFeature.State {
     return HighlightHoists(pinned: pinned, active: active, hoistedSet: hoistedSet)
   }
 
-  /// Per-repo dispatch output.
   /// The rows a repository's section shows when nothing above it is collapsed.
   func sidebarRowIDs(of repositoryID: Repository.ID) -> [SidebarItemID] {
     guard let repository = repositories[id: repositoryID] else { return [] }
@@ -988,6 +987,7 @@ extension RepositoriesFeature.State {
     ).flatMap(\.rowIDs)
   }
 
+  /// Per-repo dispatch output.
   private struct RepositorySectionsBuild {
     var sections: [SidebarStructure.Section]
     var reorderableRepositoryIDs: [Repository.ID]

@@ -20,8 +20,8 @@ test Mac shows up in the phone's list for 30 days:
 
 **Give the copy its own bundle id first** (recipe in `docs/fork.md`, "How to verify").
 `CFFIXED_USER_HOME` does not isolate `UserDefaults`, where the sidebar order and pins live
-(`SidebarKey`). **Why:** on 2026-12-18 test copies wrote into the owner's real domain; only his running
-app, which wrote its own state back, kept his sidebar order.
+(`SidebarKey`). **Why:** on 2026-12-18 test copies wrote into the owner's real domain: the last Remote Mac
+held the test host's id. His sidebar state was intact, probably because his running app wrote it back.
 
 The Remote Mac window needs a relay, and a local one is enough: `wrangler dev` in a folder with a copy
 of `wrangler.example.jsonc` (`main` as an absolute path, `compatibility_date` no newer than the installed
