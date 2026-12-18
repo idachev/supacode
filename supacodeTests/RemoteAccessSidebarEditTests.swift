@@ -99,20 +99,7 @@ struct RemoteAccessSidebarEditTests {
           RepositoryGroup(id: groupB, name: "Play"),
         ]
       }
-      let repositories = ids.map { id in
-        let root = URL(fileURLWithPath: id)
-        let names = id == ids[0] ? ["p1", "p2", "u1", "u2", "u3"] : []
-        let main = Worktree(
-          id: WorktreeID(id), name: "main", detail: "", workingDirectory: root, repositoryRootURL: root)
-        let others = names.map { name in
-          Worktree(
-            id: WorktreeID("\(id)/\(name)"), name: name, detail: "",
-            workingDirectory: root.appending(path: name), repositoryRootURL: root)
-        }
-        return Repository(
-          id: RepositoryID(id), rootURL: root, name: root.lastPathComponent,
-          worktrees: IdentifiedArray(uniqueElements: [main] + others))
-      }
+      let repositories = ids.map(Self.repository)
       var state = RepositoriesFeature.State(reconciledRepositories: repositories)
       state.isInitialLoadComplete = true
       let store: StoreOf<AppFeature> = Store(initialState: AppFeature.State(repositories: state)) {
@@ -128,6 +115,21 @@ struct RemoteAccessSidebarEditTests {
         source: RemoteSnapshotSource(store: store, terminalManager: terminalManager), hostName: "Mac", hostID: nil,
         appLabel: nil, clock: TestClock())
       phone = RemoteRouterTestSupport.openPhone("c1", on: router)
+    }
+
+    private static func repository(_ id: String) -> Repository {
+      let root = URL(fileURLWithPath: id)
+      let names = id == repoIDs[0] ? ["p1", "p2", "u1", "u2", "u3"] : []
+      let main = Worktree(
+        id: WorktreeID(id), name: "main", detail: "", workingDirectory: root, repositoryRootURL: root)
+      let others = names.map { name in
+        Worktree(
+          id: WorktreeID("\(id)/\(name)"), name: name, detail: "",
+          workingDirectory: root.appending(path: name), repositoryRootURL: root)
+      }
+      return Repository(
+        id: RepositoryID(id), rootURL: root, name: root.lastPathComponent,
+        worktrees: IdentifiedArray(uniqueElements: [main] + others))
     }
 
     /// Sends the edit and returns the one frame that answers it.

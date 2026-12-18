@@ -1,6 +1,4 @@
 import Foundation
-import IdentifiedCollections
-import SupacodeSettingsShared
 
 /// One change of the sidebar's arrangement a client asks for: groups, the order of repositories
 /// and worktrees, pins. The host reads it from a message (`resolve`) and the "Remote Mac" window
@@ -104,36 +102,38 @@ nonisolated extension RemoteSidebarEdit {
   static func resolve(
     _ type: MessageType, _ message: RemoteInboundMessage
   ) -> Result<Self, RemoteSidebarEditRejection> {
-    do throws(RemoteSidebarEditRejection) {
+    Result { () throws(RemoteSidebarEditRejection) in
       switch type {
-      case .newGroup:
-        return .success(
-          .newGroup(
-            name: try name(message), repositoryID: try optional(message.repositoryId, or: .unknownRepository)))
-      case .renameGroup: return .success(.renameGroup(try groupID(message), name: try name(message)))
-      case .deleteGroup: return .success(.deleteGroup(try groupID(message)))
-      case .moveGroup:
-        return .success(.moveGroup(try groupID(message), before: try optionalGroupID(message.targetId)))
-      case .fillGroup: return .success(.fillGroup(try groupID(message)))
+      case .newGroup, .renameGroup, .deleteGroup, .moveGroup, .fillGroup: try groupEdit(type, message)
       case .assignRepository:
-        return .success(
-          .assignRepository(try repositoryID(message), groupID: try optionalGroupID(message.groupId)))
-      case .moveRepository:
-        guard let target = try optional(message.targetId, or: .unknownRepository) else {
-          throw .unknownRepository
-        }
-        let position = message.position?.value
-        guard position == after || position == before else { throw .badPosition }
-        return .success(.moveRepository(try repositoryID(message), target: target, after: position == after))
-      case .pinWorktree: return .success(.pinWorktree(try worktreeID(message)))
-      case .unpinWorktree: return .success(.unpinWorktree(try worktreeID(message)))
+        .assignRepository(try repositoryID(message), groupID: try optionalGroupID(message.groupId))
+      case .moveRepository: try repositoryMove(message)
+      case .pinWorktree: .pinWorktree(try worktreeID(message))
+      case .unpinWorktree: .unpinWorktree(try worktreeID(message))
       case .moveWorktree:
-        return .success(
-          .moveWorktree(try worktreeID(message), before: try optional(message.targetId, or: .unknownWorktree)))
+        .moveWorktree(try worktreeID(message), before: try optional(message.targetId, or: .unknownWorktree))
       }
-    } catch {
-      return .failure(error)
     }
+  }
+
+  private static func groupEdit(
+    _ type: MessageType, _ message: RemoteInboundMessage
+  ) throws(RemoteSidebarEditRejection) -> Self {
+    switch type {
+    case .newGroup:
+      .newGroup(name: try name(message), repositoryID: try optional(message.repositoryId, or: .unknownRepository))
+    case .renameGroup: .renameGroup(try groupID(message), name: try name(message))
+    case .deleteGroup: .deleteGroup(try groupID(message))
+    case .moveGroup: .moveGroup(try groupID(message), before: try optionalGroupID(message.targetId))
+    default: .fillGroup(try groupID(message))
+    }
+  }
+
+  private static func repositoryMove(_ message: RemoteInboundMessage) throws(RemoteSidebarEditRejection) -> Self {
+    guard let target = try optional(message.targetId, or: .unknownRepository) else { throw .unknownRepository }
+    let position = message.position?.value
+    guard position == after || position == before else { throw .badPosition }
+    return .moveRepository(try repositoryID(message), target: target, after: position == after)
   }
 
   private static func name(_ message: RemoteInboundMessage) throws(RemoteSidebarEditRejection) -> String {
@@ -211,113 +211,5 @@ nonisolated enum RemoteSidebarEditRejection: Error, Equatable, Sendable {
     case .worktreesNested: "the Mac nests this repository's worktrees by branch"
     case .worktreeCannotMoveThere: "the worktree cannot be moved there"
     }
-  }
-}
-
-// MARK: - Applying
-
-/// What a sidebar edit does on the Mac: the same actions its own sidebar sends.
-@MainActor
-struct RemoteSidebarEditPlan {
-  let state: RepositoriesFeature.State
-  let groups: [RepositoryGroup]
-  let sectionSort: SidebarSectionSort
-  /// The id a new group gets.
-  let newGroupID: UUID
-
-  func actions(
-    for edit: RemoteSidebarEdit
-  ) -> Result<[RepositoriesFeature.Action], RemoteSidebarEditRejection> {
-    do throws(RemoteSidebarEditRejection) {
-      return .success(try checkedActions(for: edit))
-    } catch {
-      return .failure(error)
-    }
-  }
-
-  private func checkedActions(
-    for edit: RemoteSidebarEdit
-  ) throws(RemoteSidebarEditRejection) -> [RepositoriesFeature.Action] {
-    switch edit {
-    case .newGroup(let name, let repositoryID):
-      // Not `repositoryGroupCreation`: that is the name prompt the Mac's user may have open.
-      var mutations: [RepositoryGroup.Mutation] = [.create(newGroupID, name)]
-      if let repositoryID {
-        try checkRepository(repositoryID)
-        mutations.append(.assign(repositoryID, newGroupID))
-      }
-      return mutations.map(RepositoriesFeature.Action.repositoryGroupsChanged)
-    case .renameGroup(let groupID, let name):
-      try checkGroup(groupID)
-      return [.repositoryGroupsChanged(.rename(groupID, name))]
-    case .deleteGroup(let groupID):
-      try checkGroup(groupID)
-      return [.repositoryGroupsChanged(.remove(groupID))]
-    case .moveGroup(let groupID, let target):
-      try checkGroup(groupID)
-      if let target { try checkGroup(target) }
-      return [.repositoryGroupsChanged(.move([groupID], before: target))]
-    case .fillGroup(let groupID):
-      try checkGroup(groupID)
-      return [.repositoryGroupsChanged(.assignAll(Set(state.orderedRepositoryIDs().map(\.rawValue)), groupID))]
-    case .assignRepository(let repositoryID, let groupID):
-      try checkRepository(repositoryID)
-      if let groupID { try checkGroup(groupID) }
-      return [.repositoryGroupsChanged(.assign(repositoryID, groupID))]
-    case .moveRepository(let repositoryID, let target, let after):
-      try checkRepository(repositoryID)
-      try checkRepository(target)
-      guard sectionSort.allowsReordering else { throw .repositoriesSorted }
-      return [.repositoryDropped([RepositoryID(repositoryID)], relativeTo: RepositoryID(target), after: after)]
-    case .pinWorktree(let worktreeID):
-      let worktree = try worktree(worktreeID).worktree
-      // Pinning again would move the row to the top of its bucket.
-      return state.isWorktreePinned(worktree) ? [] : [.pinWorktree(worktree.id)]
-    case .unpinWorktree(let worktreeID):
-      let worktree = try worktree(worktreeID).worktree
-      return state.isWorktreePinned(worktree) ? [.unpinWorktree(worktree.id)] : []
-    case .moveWorktree(let worktreeID, let target):
-      return [try moveWorktree(worktreeID, before: target)]
-    }
-  }
-
-  private func checkGroup(_ groupID: UUID) throws(RemoteSidebarEditRejection) {
-    guard groups.contains(where: { $0.id == groupID }) else { throw .unknownGroup }
-  }
-
-  private func checkRepository(_ raw: String) throws(RemoteSidebarEditRejection) {
-    guard state.orderedRepositoryIDs().contains(RepositoryID(raw)) else { throw .unknownRepository }
-  }
-
-  private func worktree(
-    _ raw: String
-  ) throws(RemoteSidebarEditRejection) -> (worktree: Worktree, repository: Repository) {
-    let worktreeID = WorktreeID(raw)
-    guard !state.isWorktreeArchived(worktreeID),
-      let repository = state.repositories.first(where: { $0.worktrees[id: worktreeID] != nil }),
-      let worktree = repository.worktrees[id: worktreeID]
-    else { throw .unknownWorktree }
-    return (worktree, repository)
-  }
-
-  /// The move as offsets in the order its reducer arm reorders: the whole bucket, hoisted rows
-  /// included, without the main worktree.
-  private func moveWorktree(
-    _ raw: String, before target: String?
-  ) throws(RemoteSidebarEditRejection) -> RepositoriesFeature.Action {
-    let (worktree, repository) = try worktree(raw)
-    guard !(state.sidebarNestWorktreesByBranch && repository.isGitRepository) else { throw .worktreesNested }
-    let pinned = state.orderedPinnedWorktreeIDs(in: repository)
-    let isPinned = pinned.contains(worktree.id)
-    let order = isPinned ? pinned : state.orderedUnpinnedWorktreeIDs(in: repository)
-    guard let source = order.firstIndex(of: worktree.id) else { throw .worktreeCannotMoveThere }
-    var destination = order.endIndex
-    if let target {
-      guard let index = order.firstIndex(of: WorktreeID(target)) else { throw .worktreeCannotMoveThere }
-      destination = index
-    }
-    return isPinned
-      ? .pinnedWorktreesMoved(repositoryID: repository.id, [source], destination)
-      : .unpinnedWorktreesMoved(repositoryID: repository.id, [source], destination)
   }
 }

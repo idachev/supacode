@@ -218,9 +218,10 @@ struct RemoteClientSidebarTests {
 
   @Test func aDraggedSectionGoesWhereTheLocalSidebarWouldPutIt() {
     // 0 Work, 1 A, 2 B, 3 Play, 4 C, 5 D
-    let sections = Model.sections(Self.editable(), filter: "")
     func move(_ source: Int, _ destination: Int, reorder: Bool = true) -> RemoteSidebarEdit? {
-      Model.sectionMove(sections, offsets: [source], destination: destination, canReorderRepositories: reorder)
+      var list = Self.editable()
+      list.canReorderRepositories = reorder
+      return Model.sectionMove(Model.sections(list, filter: ""), offsets: [source], destination: destination)
     }
     #expect(move(3, 0) == .moveGroup(Self.play, before: Self.work))
     #expect(move(0, 6) == .moveGroup(Self.work, before: nil))
