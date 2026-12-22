@@ -61,7 +61,8 @@ struct RemoteTabStripView: View {
       }
       .scrollIndicators(.never)
       Spacer(minLength: 0)
-      RemotePaneAccessories(paneID: pane.id, chrome: chrome, store: store)
+      RemotePaneAccessories(
+        paneID: pane.id, tab: pane.tabs.first { $0.id == pane.selectedTabID }, chrome: chrome, store: store)
     }
     .frame(height: TerminalTabBarMetrics.barHeight)
     .saturation(controlActiveState == .inactive ? 0 : 1)
@@ -119,7 +120,8 @@ struct RemoteGroupStripView: View {
       .scrollIndicators(.never)
       Spacer(minLength: 0)
       if let focusedPaneID, let focusedChrome {
-        RemotePaneAccessories(paneID: focusedPaneID, chrome: focusedChrome, store: store)
+        RemotePaneAccessories(
+          paneID: focusedPaneID, tab: projection.focusedTab, chrome: focusedChrome, store: store)
       }
     }
     .frame(height: TerminalTabBarMetrics.barHeight)
@@ -252,6 +254,8 @@ private struct RemoteTabButton: View {
 /// A strip's trailing controls: exit zoom (zoomed panes only), "+" and the pane menu.
 private struct RemotePaneAccessories: View {
   let paneID: String
+  /// The tab the pane shows.
+  let tab: RemoteClientTab?
   let chrome: RemotePaneChrome
   let store: StoreOf<RemoteClientFeature>
 
@@ -270,6 +274,9 @@ private struct RemotePaneAccessories: View {
         ) {
           store.send(.zoomToggled(paneID: paneID))
         }
+      }
+      if let tab, tab.canSpeak {
+        RemoteSpeechButton(contentID: tab.contentId, store: store)
       }
       RemoteStripIconButton(
         title: "New Tab", systemImage: "plus", help: help("New Tab", AppShortcuts.newTerminalTab)
@@ -313,6 +320,21 @@ private struct RemotePaneAccessories: View {
     }
     .frame(height: TerminalTabBarMetrics.barHeight)
     .padding(.trailing, 8)
+  }
+}
+
+/// The reading of the tab the pane shows. Its own view, so only it follows the reader.
+private struct RemoteSpeechButton: View {
+  let contentID: String
+  let store: StoreOf<RemoteClientFeature>
+
+  var body: some View {
+    let reader = SpeechReader.shared
+    let itemID = RemoteSpeechReading.itemID(hostID: store.selectedHostID, contentID: contentID)
+    SpeechButton(
+      state: reader.state(of: itemID),
+      toggle: { store.send(.readLastMessageTapped(contentID: contentID)) },
+      dismissError: { reader.dismissError(of: itemID) })
   }
 }
 

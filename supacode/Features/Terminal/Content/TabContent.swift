@@ -169,6 +169,7 @@ final class TerminalContent: TabContent {
     self.makeSurface = makeSurface
     self.state = initialState
     self.searchToolbar = TerminalSearchToolbar(contentID: id)
+    terminalChrome.hasAgentSession = initialState.agentSession != nil
   }
 
   nonisolated deinit {}
@@ -275,6 +276,7 @@ final class TerminalContent: TabContent {
       launch: state.launch,
       agentSession: next
     )
+    terminalChrome.hasAgentSession = next != nil
     return true
   }
 

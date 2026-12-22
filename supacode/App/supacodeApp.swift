@@ -246,6 +246,9 @@ struct SupacodeApp: App {
       appStore?.state.agentPresence.agentsBySurface() ?? [:]
     }
     Self.configureSocketHandlers(terminalManager: terminalManager, store: appStore)
+    SpeechControls.shared.start(
+      SpeechService(voice: SpeechVoice()) { [weak terminalManager] in terminalManager?.speechTarget(contentID: $0) },
+      voiceMissing: { [weak appStore] in appStore?.send(.settings(.setSelection(.developer))) })
     // Settings restarts the host through the controller when the config changes.
     let remoteAccessHost = RemoteAccessHostController.shared
     remoteAccessHost.configure { [weak appStore, weak terminalManager] in

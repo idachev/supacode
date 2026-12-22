@@ -10,6 +10,7 @@ dark_theme_source="${SRCROOT}/supacode/Resources/Themes/Supacode Dark"
 git_wt_destination_dir="${destination_root}/git-wt"
 zmx_destination_dir="${destination_root}/zmx"
 bin_destination_dir="${destination_root}/bin"
+speech_destination_dir="${destination_root}/speech"
 cli_candidates=(
   "${BUILT_PRODUCTS_DIR}/supacode"
   "${UNINSTALLED_PRODUCTS_DIR}/${PLATFORM_NAME}/supacode"
@@ -33,8 +34,8 @@ if [ ! -x "${zmx_source}" ]; then
   exit 1
 fi
 
-rm -rf "${git_wt_destination_dir}" "${zmx_destination_dir}" "${bin_destination_dir}"
-mkdir -p "${git_wt_destination_dir}" "${zmx_destination_dir}" "${bin_destination_dir}"
+rm -rf "${git_wt_destination_dir}" "${zmx_destination_dir}" "${bin_destination_dir}" "${speech_destination_dir}"
+mkdir -p "${git_wt_destination_dir}" "${zmx_destination_dir}" "${bin_destination_dir}" "${speech_destination_dir}"
 /bin/cp -f "${git_wt_source}" "${git_wt_destination_dir}/wt"
 # Ship the wt fix as a build-time patch so the fork-less submodule stays
 # pristine. GIT_DIR=/dev/null stops `git apply` from discovering the surrounding
@@ -49,6 +50,7 @@ fi
 chmod +x "${git_wt_destination_dir}/wt"
 /bin/cp -f "${zmx_source}" "${zmx_destination_dir}/zmx"
 chmod +x "${zmx_destination_dir}/zmx"
+/bin/cp -f "${SRCROOT}/Resources/speech/speak.py" "${SRCROOT}/Resources/speech/requirements.lock" "${speech_destination_dir}/"
 /bin/cp -f "${light_theme_source}" "${destination_root}/Supacode Light"
 /bin/cp -f "${dark_theme_source}" "${destination_root}/Supacode Dark"
 /bin/cp -f "${cli_source}" "${bin_destination_dir}/supacode"

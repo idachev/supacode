@@ -383,6 +383,9 @@ struct WorktreeDetailView: View {
       .focusedSceneAction(\.renameTabAction, enabled: hasActiveWorktree) {
         store.send(.renameSelectedTerminalTab)
       }
+      .focusedSceneAction(\.readLastMessageAction, enabled: hasActiveWorktree) {
+        store.send(.readLastMessage)
+      }
       .focusedAction(\.splitTerminalAction, enabled: hasActiveWorktree) { direction in
         store.send(.splitTerminal(direction))
       }

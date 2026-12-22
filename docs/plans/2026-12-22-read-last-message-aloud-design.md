@@ -221,6 +221,18 @@ section. A remote client gets `speech_not_installed` with a message that says to
 - Cache folders are mode 0700. The helper's stderr is not logged as is, because it may hold message text.
 - `supacode-remote` is public: no message texts, hosts or keys in its tests or docs.
 
+## Added on 2026-12-22, after the first samples
+
+- **Code and tables are told, not skipped.** Ivan wants the message told as a person would read it to someone: for a table,
+  that there is one and what is in it; for code, what it does. Haiku describes only those blocks, as JSON by block number,
+  and the Mac puts the descriptions in their place, so the agent's own sentences stay exact. This sends messages with code
+  or tables to the owner's Claude account (a second exception to "text never leaves the Mac"), with a setting, on by default.
+- **Voice and pace** (Ivan, from the samples): the third male voice (`man3`) at 1.65. The pace is a setting on the Mac,
+  1 to 2, and holds for every client.
+- **Stress marks** come from `stress_small.onnx`, the same file as the published small `bgmstress` model.
+- An open `AskUserQuestion` without text of its own is read after the last text of the same turn.
+- `speech_busy` is a code of its own for too many waiting requests.
+
 ## Order of the work
 
 1. Host: locator, last message, speakable text (pure, tests first).

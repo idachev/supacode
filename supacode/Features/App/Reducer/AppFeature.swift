@@ -345,6 +345,7 @@ struct AppFeature {
     case selectPreviousTerminalTab
     case splitTerminal(TerminalSplitMenuDirection)
     case jumpToLatestUnread
+    case readLastMessage
     case menuBarWorktreeSelected(worktreeID: Worktree.ID)
     case markAllNotificationsRead
     case runScript
@@ -425,6 +426,7 @@ struct AppFeature {
   @Dependency(WorkspaceClient.self) private var workspaceClient
   @Dependency(\.openActionAvailability) private var openActionAvailability
   @Dependency(NotificationSoundClient.self) private var notificationSoundClient
+  @Dependency(SpeechClient.self) private var speechClient
   @Dependency(SystemNotificationClient.self) private var systemNotificationClient
   @Dependency(TerminalClient.self) private var terminalClient
   @Dependency(WorktreeInfoWatcherClient.self) private var worktreeInfoWatcher
@@ -516,6 +518,7 @@ struct AppFeature {
         return .merge(
           agentPresenceFanOutEffect(surfaces: surfaces, state: state),
           imagePasteAgentFanOutEffect(surfaces: surfaces, state: state),
+          speechPreparationEffect(surfaces: surfaces, state: state),
           .run { [clock] _ in
             try await clock.sleep(for: .seconds(1))
             await MainActor.run {
@@ -1228,6 +1231,13 @@ struct AppFeature {
         }
         return .run { _ in
           await terminalClient.send(.focusSplit(worktree, direction: direction))
+        }
+
+      case .readLastMessage:
+        guard let worktreeID = state.repositories.selectedWorktreeID else { return .none }
+        return .run { _ in
+          guard let contentID = await terminalClient.selectedSurfaceID(worktreeID) else { return }
+          await speechClient.toggle(contentID)
         }
 
       case .jumpToLatestUnread:
@@ -1975,6 +1985,8 @@ struct AppFeature {
           return .send(.toggleSplitZoom)
         case .equalizeSplits:
           return .send(.equalizeSplits)
+        case .readLastMessage:
+          return .send(.readLastMessage)
         }
 
       case .commandPalette(.delegate(.checkForUpdates)):
@@ -2670,6 +2682,15 @@ struct AppFeature {
     )
   }
 
+  /// Terminals whose agents all rest: a turn may have ended there, so its message can be prepared.
+  private func speechPreparationEffect(surfaces: Set<UUID>, state: State) -> Effect<Action> {
+    let resting = surfaces.filter { surfaceID in
+      let snapshot = state.agentPresence.rowSnapshot(across: [surfaceID], badgesEnabled: true)
+      return !snapshot.agents.isEmpty && !snapshot.isWorking
+    }
+    return .merge(resting.map { surfaceID in .run { _ in await speechClient.prepare(surfaceID) } })
+  }
+
   /// Settings sidebar names resolve like the main sidebar's: a "Customize
   /// Appearance" title overrides the repository's directory name, otherwise
   /// identically-named directories are indistinguishable in settings.
@@ -2782,6 +2803,7 @@ struct AppFeature {
       let snapshot = presence.rowSnapshot(across: [surfaceID], badgesEnabled: badgesEnabled)
       chrome.agents = snapshot.agents
       chrome.isWorking = snapshot.isWorking
+      chrome.hasAgent = presence.bySurface[surfaceID]?.isEmpty == false
     }
   }
 

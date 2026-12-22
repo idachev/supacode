@@ -11,6 +11,7 @@ struct TerminalCommands: Commands {
   @FocusedValue(\.toggleWindowModeAction) private var toggleWindowModeAction
   @FocusedValue(\.toggleSplitZoomAction) private var toggleSplitZoomAction
   @FocusedValue(\.equalizeSplitsAction) private var equalizeSplitsAction
+  @FocusedValue(\.readLastMessageAction) private var readLastMessageAction
   @FocusedValue(\.focusSplitAction) private var focusSplitAction
   @FocusedValue(\.startSearchAction) private var startSearchAction
   @FocusedValue(\.searchSelectionAction) private var searchSelectionAction
@@ -20,6 +21,7 @@ struct TerminalCommands: Commands {
   var body: some Commands {
     let overrides = settingsFile.global.shortcutOverrides
     let renameTab = AppShortcuts.renameTab.effective(from: overrides)
+    let readLastMessage = AppShortcuts.readLastMessage.effective(from: overrides)
     let toggleWindowMode = AppShortcuts.toggleWindowMode.effective(from: overrides)
     CommandGroup(after: .newItem) {
       Divider()
@@ -35,6 +37,13 @@ struct TerminalCommands: Commands {
       .appKeyboardShortcut(renameTab)
       .disabled(renameTabAction?.isEnabled != true)
       .help(AppShortcut.helpText("Rename Tab", shortcut: renameTab))
+
+      Button("Read Last Message", systemImage: "speaker.wave.2") {
+        readLastMessageAction?()
+      }
+      .appKeyboardShortcut(readLastMessage)
+      .disabled(readLastMessageAction?.isEnabled != true)
+      .help(AppShortcut.helpText("Read the agent's last message aloud, or stop reading", shortcut: readLastMessage))
 
       Divider()
 
@@ -212,6 +221,10 @@ private struct FocusSplitActionKey: FocusedValueKey {
   typealias Value = FocusedAction<TerminalSplitMenuDirection>
 }
 
+private struct ReadLastMessageActionKey: FocusedValueKey {
+  typealias Value = FocusedAction<Void>
+}
+
 private struct RenameTabActionKey: FocusedValueKey {
   typealias Value = FocusedAction<Void>
 }
@@ -235,6 +248,11 @@ extension FocusedValues {
   var focusSplitAction: FocusedAction<TerminalSplitMenuDirection>? {
     get { self[FocusSplitActionKey.self] }
     set { self[FocusSplitActionKey.self] = newValue }
+  }
+
+  var readLastMessageAction: FocusedAction<Void>? {
+    get { self[ReadLastMessageActionKey.self] }
+    set { self[ReadLastMessageActionKey.self] = newValue }
   }
 
   var renameTabAction: FocusedAction<Void>? {

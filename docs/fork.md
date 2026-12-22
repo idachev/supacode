@@ -634,6 +634,54 @@ actions (`newTerminalAction`, `closeTabAction`, `splitTerminalAction`, `toggleSp
 - The protocol is shared with the host (`docs/remote-access-protocol.md`) and with the Android app:
   a protocol change goes into the client models and `RemoteClientConnection.requiredCaps` too.
 
+## Read Aloud
+
+"Read Last Message" (⇧⌘L, the speaker button of a tab strip, File menu, command palette) speaks the last message of
+the agent in a terminal. The same action stops it. Remote clients get the same through `speech.*`
+(`docs/remote-access-protocol.md`, "speech"). Design: `docs/plans/2026-12-22-read-last-message-aloud-design.md`.
+
+How it goes, all of it on the Mac that runs the agent (`supacode/Features/Speech/`):
+
+1. `AgentSessionLocator` names the agent session: Claude's own `sessions/<pid>.json` for a process that holds the
+   terminal, else the pane's stored `agentSession` when nothing contradicts it.
+2. `LastAgentMessage` reads the end of the transcript, only the current turn. A turn without text is an error, never
+   a reason to read an older one.
+3. Without a readable session (ssh worktree, another agent) `ScreenMessage` asks Haiku for row numbers of the screen
+   and cuts those rows out. The setting "Find messages on the screen" turns this off.
+4. `SpeakableText` drops code, addresses, paths, hashes and square brackets (a tag in them would switch the voice).
+   `MessageNarrator` asks Haiku what each code block and table holds, and only those blocks are replaced: the agent's own
+   sentences are never the model's. Without an answer in 25 s code is only announced and a table is read row by row.
+   The setting "Describe code and tables" turns this off.
+5. `SpeechSynthesizer` makes parts in order through `SpeechHelper`, one process running `Resources/speech/speak.py`,
+   and keeps them in `~/Library/Caches/<bundle id>/speech/` (7 days, 200 MB).
+
+`SpeechControls.shared.service` is the one service; the remote router gets it as `RemoteSpeechSource`.
+
+**The voice** (Settings → Developer → Read Aloud → Install) goes to `~/Library/Application Support/Supacode/speech/`:
+the model files of a pinned revision, checked by SHA-256, and a Python environment made with `uv` from
+`requirements.lock`. `speak.py` runs from the app bundle, so a change of it ships with the app. A change of the model
+files or of the lock file needs a new `SpeechInstallation.version`. Make the lock file again with:
+
+```bash
+uv pip compile Resources/speech/requirements.in --generate-hashes --python-version 3.12 --python-platform aarch64-apple-darwin --only-binary :all: --no-header -o Resources/speech/requirements.lock
+```
+
+The voice is `VOICE` in `speak.py` (the third male one). The pace is the setting "Reading speed" (1 to 2, 1.65 by
+default); the Mac makes the sound, so it holds for every client.
+
+**Rules to keep:** nothing here may wake, type into or end a session; the text of a message is never logged, and the
+helper's stderr is dropped because it may quote it.
+
+### Keeping It On Upstream Merges
+
+- Fork-only: `supacode/Features/Speech/*`, `Resources/speech/*`, `ModelCommandRunner.swift`, `RemoteSpeech.swift`,
+  `RemoteSpeechReading.swift`, `ReadAloudSettingsSection.swift` and the `speech` lines in `scripts/embed-runtime-assets.sh`
+  and `Project.swift`.
+- Keep `hasAgent`, `hasAgentSession` and `speech` in `TerminalTabChrome`, with their writes in `AppFeature.writeAgentChrome`
+  and `TerminalContent`; `speechPreparationEffect` in the `surfacesChanged` arm of `AppFeature`; and
+  `SpeechControls.shared.start` in `supacodeApp`, before the remote host starts.
+- The suites: `Speech*Tests`, `RemoteAccessSpeechTests`, `RemoteClientSpeechTests`.
+
 ## Focused Pane Border, Close Flash And Hidden-Pane Edges
 
 - **Focused pane border (РС4).** When a window shows more than one pane (a split, not zoomed), the

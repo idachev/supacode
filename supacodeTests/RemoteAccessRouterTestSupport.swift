@@ -201,7 +201,8 @@ final class RemoteRouterHarness {
   init(
     clock: TestClock<Duration>, tabs: Int = 2, liveLayouts: Bool = false, socketsUp: Bool = true,
     host: RemoteHost? = nil,
-    imageStore: RemoteImageStore = RemoteImageStore(directory: URL(filePath: "/dev/null/remote-images"))
+    imageStore: RemoteImageStore = RemoteImageStore(directory: URL(filePath: "/dev/null/remote-images")),
+    speech: RemoteSpeechSource? = nil
   ) {
     self.socketsUp = LockIsolated(socketsUp)
     let contents = (0..<tabs).map { _ in UUID() }
@@ -248,7 +249,8 @@ final class RemoteRouterHarness {
     router = RemoteHostRouter(
       source: RemoteSnapshotSource(
         store: store, terminalManager: terminalManager, content: { terminals.byID[$0] }),
-      hostName: "Mac", hostID: nil, appLabel: nil, clock: clock, streamIO: streamIO, imageStore: imageStore)
+      hostName: "Mac", hostID: nil, appLabel: nil, clock: clock, streamIO: streamIO, imageStore: imageStore,
+      speech: speech)
   }
 
   nonisolated deinit {}

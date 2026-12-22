@@ -346,7 +346,7 @@ struct RemoteAccessProtocolTests {
     #expect(
       json["caps"] as? [String] == [
         "attach.keep", "watch", "layout", "tab.close", "pane.split", "pane.close", "resize.hold",
-        "image.paste", "sidebar.edit",
+        "image.paste", "sidebar.edit", "speech",
       ])
   }
 }

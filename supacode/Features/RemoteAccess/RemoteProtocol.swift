@@ -77,6 +77,10 @@ nonisolated struct RemoteInboundMessage: Decodable, Equatable, Sendable {
   var paneId: String?
   /// `pane.split`: the split direction; a value of the wrong type decodes as invalid so the handler can answer it.
   var direction: RemoteLenientString?
+  /// `speech.part` / `speech.stop`: the reading.
+  var speechId: String?
+  /// `speech.part`: which part of it, from 0.
+  var index: Int?
 }
 
 /// An optional string field that never fails the message: a value that is not
@@ -292,7 +296,7 @@ nonisolated struct RemoteResizeWaits {
 nonisolated enum RemoteCapability {
   static let all = [
     "attach.keep", "watch", "layout", "tab.close", "pane.split", "pane.close", "resize.hold",
-    "image.paste", "sidebar.edit",
+    "image.paste", "sidebar.edit", "speech",
   ]
 }
 
@@ -572,6 +576,8 @@ nonisolated struct RemoteTab: Encodable, Equatable, Sendable {
   /// Closing the tab would interrupt a running program (the Mac's own close-confirmation rule,
   /// `ContentRuntime.closeWouldInterrupt`); a bare shell prompt is not busy. Absent on old hosts.
   var busy = false
+  /// The client may offer to read this tab's last message (`speech.get`). Absent on old hosts.
+  var canSpeak = false
   var inputReminder: AgentInputReminder?
 }
 

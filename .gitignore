@@ -76,3 +76,6 @@ fastlane/test_output
 
 # Machine-local Makefile overrides
 Local.mk
+
+# Python bytecode
+__pycache__/

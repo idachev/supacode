@@ -896,6 +896,7 @@ struct PaneTabStripAccessories: View {
           action: toggleZoom
         )
       }
+      PaneSpeechButton(contentID: pane.selectedTab?.content.id, runtime: runtime)
       PaneTabStripNewTabControl(
         canSplit: !isWindowed && selectedLiveContentID != nil,
         canZoom: canZoom,
@@ -943,6 +944,23 @@ struct PaneTabStripAccessories: View {
 
   private func toggleWindowMode() {
     store.send(isWindowed ? .exitWindowMode(paneID: pane.id) : .enterWindowMode(paneID: pane.id))
+  }
+}
+
+/// The reading of the pane's shown terminal. Its own view, so the strip does not observe the chrome.
+private struct PaneSpeechButton: View {
+  let contentID: ContentID?
+  let runtime: ContentRuntime
+
+  var body: some View {
+    if let contentID, let chrome = runtime.content(for: contentID)?.chrome as? TerminalTabChrome,
+      chrome.canSpeak || chrome.speech != .idle
+    {
+      SpeechButton(
+        state: chrome.speech,
+        toggle: { SpeechControls.shared.toggle(contentID.rawValue) },
+        dismissError: { SpeechControls.shared.dismissError(contentID.rawValue) })
+    }
   }
 }
 

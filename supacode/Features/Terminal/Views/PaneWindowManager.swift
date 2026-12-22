@@ -633,6 +633,14 @@ private struct WindowedPaneRootView: View {
           store.send(.contentRequestedNewTab(content: contentID))
         }
         .focusedSceneAction(
+          \.readLastMessageAction,
+          enabled: pane.selectedTab != nil,
+          token: pane.selectedTab?.content.id
+        ) {
+          guard windowIsKey(), let contentID = pane.selectedTab?.content.id else { return }
+          SpeechControls.shared.toggle(contentID.rawValue)
+        }
+        .focusedSceneAction(
           \.renameTabAction,
           enabled: pane.selectedTab.map { !$0.isLocked } ?? false,
           token: pane.selectedTabID

@@ -240,6 +240,7 @@ enum LayoutPaletteCommand: String, CaseIterable, Equatable, Sendable {
   case focusSplitUp = "focus-split-up"
   case toggleSplitZoom = "toggle-split-zoom"
   case equalizeSplits = "equalize-splits"
+  case readLastMessage = "read-last-message"
 
   var title: String {
     switch self {
@@ -255,6 +256,7 @@ enum LayoutPaletteCommand: String, CaseIterable, Equatable, Sendable {
     case .focusSplitUp: "Focus Split Up"
     case .toggleSplitZoom: "Toggle Split Zoom"
     case .equalizeSplits: "Equalize Splits"
+    case .readLastMessage: "Read Last Message"
     }
   }
 
@@ -273,6 +275,7 @@ enum LayoutPaletteCommand: String, CaseIterable, Equatable, Sendable {
     case .focusSplitUp: "arrow.up"
     case .toggleSplitZoom: "arrow.up.left.and.arrow.down.right"
     case .equalizeSplits: "rectangle.split.2x1"
+    case .readLastMessage: "speaker.wave.2"
     }
   }
 
@@ -291,6 +294,7 @@ enum LayoutPaletteCommand: String, CaseIterable, Equatable, Sendable {
     case .focusSplitUp: AppShortcuts.focusSplitUp
     case .toggleSplitZoom: AppShortcuts.toggleSplitZoom
     case .equalizeSplits: AppShortcuts.equalizeSplits
+    case .readLastMessage: AppShortcuts.readLastMessage
     }
   }
 }

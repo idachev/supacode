@@ -31,6 +31,8 @@ nonisolated struct RemoteClientTab: Decodable, Equatable, Sendable, Identifiable
   var focused = false
   var working = false
   var readOnly = false
+  /// The host can read this tab's last message aloud.
+  var canSpeak = false
   var agents: [RemoteClientAgent] = []
   /// Closing would interrupt a running program on the Mac; nil from a host that does not say.
   var busy: Bool?
@@ -228,7 +230,7 @@ nonisolated extension RemoteClientAgent {
 
 nonisolated extension RemoteClientTab {
   private enum CodingKeys: String, CodingKey {
-    case id, contentId, title, focused, working, readOnly, agents, busy, inputReminder
+    case id, contentId, title, focused, working, readOnly, agents, busy, canSpeak, inputReminder
   }
 
   init(from decoder: Decoder) throws {
@@ -239,6 +241,7 @@ nonisolated extension RemoteClientTab {
     focused = try c.value(.focused, or: false)
     working = try c.value(.working, or: false)
     readOnly = try c.value(.readOnly, or: false)
+    canSpeak = try c.value(.canSpeak, or: false)
     agents = try c.elements(.agents)
     // A wrong type reads as "not said", like a missing field.
     busy = (try? c.decodeIfPresent(Bool.self, forKey: .busy)) ?? nil

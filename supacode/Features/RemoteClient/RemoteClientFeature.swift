@@ -137,6 +137,8 @@ struct RemoteClientFeature {
     case closeTabTapped(tabID: String)
     case splitTapped(paneID: String, direction: SplitDirection)
     case closePaneTapped(paneID: String)
+    /// Reads the tab's last message aloud on this Mac, or stops.
+    case readLastMessageTapped(contentID: String)
     case newWorktreeTapped(repositoryID: String)
     case newWorktreeNameChanged(String)
     case newWorktreeConfirmed
@@ -182,6 +184,7 @@ struct RemoteClientFeature {
 
   @Dependency(\.continuousClock) var clock
   @Dependency(\.remoteClientSession) var session
+  @Dependency(SpeechClient.self) var speech
   @Dependency(\.remoteClientWindows) var windows
   @Dependency(\.systemNotificationClient) var systemNotifications
 
@@ -223,6 +226,7 @@ struct RemoteClientFeature {
 
       case .windowClosed:
         let removeNotifications = forgetNotifications(&state)
+        let stopReading = stopReading(state)
         state.status = .idle
         state.hostName = nil
         state.hosts = []
@@ -236,6 +240,7 @@ struct RemoteClientFeature {
           .cancel(id: CancelID.requests),
           .cancel(id: CancelID.visible),
           .run { _ in await session.close() },
+          stopReading,
           removeNotifications
         )
 
@@ -297,6 +302,15 @@ struct RemoteClientFeature {
         state.isHostPickerPresented = false
         return .none
 
+      case .readLastMessageTapped(let contentID):
+        guard state.worktrees.flatMap(\.tabs).contains(where: { $0.contentId == contentID && $0.canSpeak }) else {
+          return .none
+        }
+        let item = RemoteSpeechReading.item(
+          id: RemoteSpeechReading.itemID(hostID: state.selectedHostID, contentID: contentID), contentID: contentID,
+          clock: clock, request: session.request)
+        return .run { _ in await speech.toggleRemote(item) }
+
       case .titleTapped:
         state.isHostPickerPresented = true
         return .none
@@ -318,12 +332,18 @@ struct RemoteClientFeature {
     }
     // First: the old Mac's notifications go under its own id.
     let removeNotifications = forgetNotifications(&state)
+    let stopReading = stopReading(state)
     state.selectedHostID = hostID
     state.$savedHostID.withLock { $0 = hostID }
     state.isHostPickerPresented = false
     forgetMac(&state)
     return .merge(
-      .cancel(id: CancelID.requests), .cancel(id: CancelID.visible), connect(hostID), removeNotifications)
+      .cancel(id: CancelID.requests), .cancel(id: CancelID.visible), connect(hostID), stopReading, removeNotifications)
+  }
+
+  private func stopReading(_ state: State) -> Effect<Action> {
+    let prefix = RemoteSpeechReading.itemID(hostID: state.selectedHostID, contentID: "")
+    return .run { _ in await speech.stopRemote(prefix) }
   }
 
   /// Brings forward the remote window that shows the Mac.

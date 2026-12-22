@@ -147,14 +147,15 @@ Decoder rule (every message): a frame that is not a JSON object with a string `t
 strictly typed field has the wrong type (e.g. `id` not an integer; `worktreeId`, `contentId` not
 strings; `sameNetwork` not a boolean; `scrollback`, `v` not integers), is dropped with no reply,
 even when the message type does not use that field. The strict fields added for the layout
-messages are `keep`, `on` and `hold` (booleans) and `tabId` and `paneId` (strings). Only the lenient
+messages are `keep`, `on` and `hold` (booleans) and `tabId` and `paneId` (strings); for `speech.*`
+they are `speechId` (string) and `index` (integer). Only the lenient
 fields (`repositoryId`, `name`, `cols`, `rows`, `direction`, `groupId`, `targetId`, `position`) never cause a drop: a value of another
 type reads as invalid and the handler answers it (an invalid `direction` gives `pane_invalid`).
 
 ### hello
 
 - client → host `{"t":"hello","v":1}`
-- host → client `{"t":"hello","v":1,"host":"<host name>","hostId":"<hostId>","lan":{"addrs":["192.168.1.10"],"port":49731,"fp":"<hex>","fpMac":"<hex>"},"app":"Supacode 0.11.5 (154) · 2026-11-10 · 2e264f48","caps":["attach.keep","watch","layout","tab.close","pane.split","pane.close","resize.hold","image.paste","sidebar.edit"]}`
+- host → client `{"t":"hello","v":1,"host":"<host name>","hostId":"<hostId>","lan":{"addrs":["192.168.1.10"],"port":49731,"fp":"<hex>","fpMac":"<hex>"},"app":"Supacode 0.11.5 (154) · 2026-11-10 · 2e264f48","caps":["attach.keep","watch","layout","tab.close","pane.split","pane.close","resize.hold","image.paste","sidebar.edit","speech"]}`
 - `app` (optional string) is the app build the host runs, the same values Supacode's "About
   Supacode" panel shows, so two builds with the same version and build number can be told apart:
   `"Supacode <CFBundleShortVersionString> (<CFBundleVersion>) · <build date YYYY-MM-DD> · <short git sha>"`,
@@ -179,6 +180,7 @@ type reads as invalid and the handler answers it (an invalid `direction` gives `
   - `resize.hold`: `resize` with `hold` (see "resize").
   - `image.paste`: the `image.paste` message.
   - `sidebar.edit`: the messages of "Sidebar edits".
+  - `speech`: the messages of "speech".
 
   All of this is additive and optional, so `v` stays `1` (see "Version rules").
 - `host` is the configured host name, or the Mac's computer name when none is set. `hostId` is
@@ -207,7 +209,7 @@ type reads as invalid and the handler answers it (an invalid `direction` gives `
      "status":"main|pinned|unpinned","focused":true,"title":"<custom title or null>",
      "working":true,"canDeleteWorktree":false,"tabs":[
        {"id":"<tab uuid>","contentId":"<content uuid>","title":"claude","focused":true,
-        "working":false,"readOnly":false,"busy":true,
+        "working":false,"readOnly":false,"busy":true,"canSpeak":true,
         "agents":[{"agent":"claude","activity":"busy|awaitingInput|idle|error|compacting"}]}
      ]}
   ]}
@@ -268,6 +270,9 @@ for asking before Close Tab. A terminal whose shell sits at its prompt is not bu
 program (Claude, `vim`, a build, a dev server) is, and so is a hibernated or never-started terminal,
 whose session nothing can ask. Clients ask before `tab.close` when `busy` or `working` is true. An
 older host omits `busy`; clients then ask for a tab that is `working` or lists an agent.
+
+A tab's `canSpeak` is true when it lists an agent or has a stored agent session, so the client may offer
+to read its last message (see "speech"). Absent (an older host) means false.
 
 When the host confirms a waiting prompt from the screen for the configured delay, the tab can include
 `inputReminder: {"id":"<UUID>","agent":"claude"}`. The reminder ID stays the same until that
@@ -751,6 +756,44 @@ and the Mac itself then show it. All need the capability `sidebar.edit`.
   bucket), `worktree_unsupported` (`the Mac nests this repository's worktrees by branch`).
 - The host decides at once; client timeout 10 s from sending.
 
+### speech
+
+Reads the last message of the agent in a terminal aloud. The host finds the message, prepares the text
+and makes the sound; the client only fetches and plays it. Nothing here wakes, types into or ends a session.
+
+- client → host `{"t":"speech.get","id":21,"contentId":"…"}` for any terminal of `list`, attached or not.
+- host → client `{"t":"speech.get","id":21,"contentId":"…","speechId":"<reading id>","messageId":"…","source":"transcript","text":"…"}`.
+  `text` is ready to speak (no Markdown, code or addresses). `source` is `transcript` for the agent's own text and
+  `screen` when the message was cut from the terminal screen: the client then says that it is approximate.
+- client → host `{"t":"speech.part","id":22,"speechId":"…","index":0}`
+- host → client `{"t":"speech.part","id":22,"speechId":"…","index":0,"mime":"audio/mp4","seconds":3.2,"b64":"…","last":false}`
+  once that part is ready. Parts count from 0; `last` marks the final one. Part 0 is one sentence, later
+  parts are about 15 s. The sound is AAC in an MPEG-4 file, mono, 24 kHz, under 512 KB before base64.
+- client → host `{"t":"speech.stop","id":23,"speechId":"…"}`, answered with the same frame, also for a
+  reading that already ended.
+
+Rules:
+
+- `speechId` is one reading: its text and parts never change. It belongs to the client key, not to the connection, so
+  a client goes on with it after a LAN ⇄ relay switch and asks again for a part whose answer it lost.
+- A reading ends 10 minutes after its last request. The host keeps at most 8; the oldest ends first.
+- At most two `speech.get` and two `speech.part` requests may wait per connection. Ask one part ahead while the current one plays;
+  to stop, stop asking and send `speech.stop`.
+- `speech.get` can take up to 90 s when `source` is `screen`; `speech.part` up to 45 s. A client waits that long
+  before it gives up.
+
+| code | when |
+|---|---|
+| `speech_no_message` | the agent has not written anything in this turn yet |
+| `speech_not_installed` | the voice is not installed on the Mac |
+| `speech_unavailable` | the voice cannot run on this Mac |
+| `speech_failed` | the message was not found or could not be read, or its sound could not be made to the end |
+| `speech_invalid` | an unknown terminal, `speechId` or part |
+| `speech_busy` | this connection already waits for two answers of that kind; ask again after one came |
+
+Show `message` of the error; the text of the agent's message is never in it. Offer the button only when `caps` has
+`speech` and the tab has `canSpeak`.
+
 ### suggest
 
 - client → host `{"t":"suggest","id":3,"contentId":"…"}`
@@ -768,7 +811,7 @@ and the Mac itself then show it. All need the capability `sidebar.edit`.
   `worktree_unsupported`, `worktree_failed`, `worktree_timeout`, for `worktree.delete` also
   `worktree_dirty`, for `worktrees.refresh` `refresh_timeout`, for the sidebar edits `group_invalid`,
   `repository_invalid`, `repository_unsupported`, `worktree_invalid` and `worktree_unsupported`, and for `image.paste` `image_invalid`,
-  `image_unavailable` and `image_failed`), and `contentId`, the terminal the error is about (for requests without an `id`, in `attach_limit` and in the `image_*` errors).
+  `image_unavailable` and `image_failed`, and the `speech_*` codes of "speech"), and `contentId`, the terminal the error is about (for requests without an `id`, in `attach_limit` and in the `image_*` errors).
   Clients must ignore codes they do not know and fall back to `message`.
 
 ## LAN shortcut

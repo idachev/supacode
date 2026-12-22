@@ -35,6 +35,25 @@ struct TerminalSessionActivityTests {
     #expect(reading(foreground: 0) == .prompt)
   }
 
+  @Test func theLeaderOfTheForegroundGroupComesFirst() {
+    let entries = [
+      Entry(pid: 10, parent: 1, group: 10, foregroundGroup: 20),
+      Entry(pid: 11, parent: 10, group: 11, foregroundGroup: 20),
+      Entry(pid: 15, parent: 20, group: 20, foregroundGroup: 20),
+      Entry(pid: 20, parent: 11, group: 20, foregroundGroup: 20),
+      Entry(pid: 30, parent: 11, group: 30, foregroundGroup: 20),
+    ]
+    #expect(TerminalSessionProbe.foregroundProcesses(root: 10, processes: entries) == [20, 15])
+    #expect(TerminalSessionProbe.foregroundProcesses(root: 10, processes: Array(entries.prefix(1))) == [])
+  }
+
+  @Test func aListWithoutTheShellSaysNothing() {
+    let shell = Entry(pid: 11, parent: 10, group: 11, foregroundGroup: 11)
+    #expect(TerminalSessionProbe.hasShell(root: 10, processes: [shell]))
+    #expect(!TerminalSessionProbe.hasShell(root: 10, processes: []))
+    #expect(!TerminalSessionProbe.hasShell(root: 12, processes: [shell]))
+  }
+
   @Test func deadSessionIsUnavailable() {
     #expect(TerminalSessionProbe.read(root: pid_t.max) == .unavailable)
   }

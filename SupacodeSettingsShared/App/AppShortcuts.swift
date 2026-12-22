@@ -23,7 +23,7 @@ public nonisolated enum AppShortcutID: Codable, Hashable, Sendable, CodingKeyRep
   case splitRight, splitLeft, splitDown, splitUp
   case focusSplitLeft, focusSplitRight, focusSplitUp, focusSplitDown
   case toggleSplitZoom, equalizeSplits
-  case jumpToLatestUnread
+  case jumpToLatestUnread, readLastMessage
   case togglePullRequestInspector, toggleFilesInspector, toggleNotificationsInspector
   case startSearch, findNext, findPrevious, useSelectionForFind
 
@@ -42,7 +42,7 @@ public nonisolated enum AppShortcutID: Codable, Hashable, Sendable, CodingKeyRep
       .openPullRequest, .copyPath, .runScript, .stopRunScript, .renameTab, .toggleWindowMode,
       .newTerminalTab, .closeTab, .splitRight, .splitLeft, .splitDown, .splitUp,
       .focusSplitLeft, .focusSplitRight, .focusSplitUp, .focusSplitDown,
-      .toggleSplitZoom, .equalizeSplits, .jumpToLatestUnread,
+      .toggleSplitZoom, .equalizeSplits, .jumpToLatestUnread, .readLastMessage,
       .togglePullRequestInspector, .toggleFilesInspector, .toggleNotificationsInspector,
       .startSearch, .findNext, .findPrevious, .useSelectionForFind:
       true
@@ -118,6 +118,7 @@ public nonisolated enum AppShortcutID: Codable, Hashable, Sendable, CodingKeyRep
     case .toggleSplitZoom: "toggleSplitZoom"
     case .equalizeSplits: "equalizeSplits"
     case .jumpToLatestUnread: "jumpToLatestUnread"
+    case .readLastMessage: "readLastMessage"
     case .togglePullRequestInspector: "togglePullRequestInspector"
     case .toggleFilesInspector: "toggleFilesInspector"
     case .toggleNotificationsInspector: "toggleNotificationsInspector"
@@ -178,6 +179,7 @@ public nonisolated enum AppShortcutID: Codable, Hashable, Sendable, CodingKeyRep
     "selectNextTab": .selectNextTab,
     "selectPreviousTab": .selectPreviousTab,
     "jumpToLatestUnread": .jumpToLatestUnread,
+    "readLastMessage": .readLastMessage,
     "togglePullRequestInspector": .togglePullRequestInspector,
     "toggleFilesInspector": .toggleFilesInspector,
     "toggleNotificationsInspector": .toggleNotificationsInspector,
@@ -257,6 +259,7 @@ public nonisolated enum AppShortcutID: Codable, Hashable, Sendable, CodingKeyRep
     case .toggleSplitZoom: "Toggle Split Zoom"
     case .equalizeSplits: "Equalize Splits"
     case .jumpToLatestUnread: "Jump to Latest Unread"
+    case .readLastMessage: "Read Last Message"
     case .togglePullRequestInspector: "Toggle Pull Request Inspector"
     case .toggleFilesInspector: "Toggle Files Inspector"
     case .toggleNotificationsInspector: "Toggle Notifications Inspector"
@@ -647,6 +650,8 @@ public enum AppShortcuts {
   public static let jumpToLatestUnread = AppShortcut(
     id: .jumpToLatestUnread, key: "u", modifiers: [.command, .shift]
   )
+  // ⇧⌘L: L reads as "listen".
+  public static let readLastMessage = AppShortcut(id: .readLastMessage, key: "l", modifiers: [.command, .shift])
   public static let togglePullRequestInspector = AppShortcut(
     id: .togglePullRequestInspector, key: "g", modifiers: [.command, .option]
   )
@@ -737,7 +742,7 @@ public enum AppShortcuts {
       category: .actions,
       shortcuts: [
         openWorktree, revealInFinder, openRepository, addRemoteRepository, cloneRepository,
-        openPullRequest, copyPath, runScript, stopRunScript, jumpToLatestUnread,
+        openPullRequest, copyPath, runScript, stopRunScript, jumpToLatestUnread, readLastMessage,
         togglePullRequestInspector, toggleFilesInspector, toggleNotificationsInspector,
       ]
     ),

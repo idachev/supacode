@@ -334,6 +334,10 @@ private struct RemoteClientMenuActions: ViewModifier {
         guard let paneID else { return }
         store.send(.splitTapped(paneID: paneID, direction: direction.remoteSplitDirection))
       }
+      .focusedSceneAction(\.readLastMessageAction, enabled: tab?.canSpeak == true, token: token) {
+        guard let tab else { return }
+        store.send(.readLastMessageTapped(contentID: tab.contentId))
+      }
       .focusedSceneAction(\.focusSplitAction, enabled: isSplit && paneID != nil, token: token) { direction in
         store.send(.focusSplitTapped(direction))
       }
@@ -403,9 +407,10 @@ private struct RemoteHostPickerView: View {
         Text(
           isEveryMacShownElsewhere
             ? "Every other Mac on this relay is already open in a window."
-            : "No other Mac shares its Supacode on this relay.")
-          .foregroundStyle(.secondary)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+            : "No other Mac shares its Supacode on this relay."
+        )
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         List(hosts) { host in
           let name = host.name ?? "Unnamed Mac"

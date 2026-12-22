@@ -572,6 +572,7 @@ final class RemoteSnapshotSource {
           readOnly: chrome?.isReadOnly ?? false,
           agents: agents,
           busy: runtime.closeWouldInterrupt(tab.content),
+          canSpeak: !agents.isEmpty || (chrome?.canSpeak ?? (tab.content.state.agentSession != nil)),
           inputReminder: reminder
         )
       }

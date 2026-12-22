@@ -39,6 +39,7 @@ struct DeveloperSettingsView: View {
       } footer: {
         Text("These features require an installed agent integration.")
       }
+      ReadAloudSettingsSection(store: store, voice: SpeechControls.shared.service?.voice)
       Section("Advanced") {
         Picker(selection: $store.automatedActionPolicy.sending(\.setAutomatedActionPolicy)) {
           ForEach(AutomatedActionPolicy.allCases, id: \.self) { policy in

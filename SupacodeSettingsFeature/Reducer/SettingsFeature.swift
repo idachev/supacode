@@ -82,6 +82,10 @@ public struct SettingsFeature {
     public var agentInputRemindersEnabled: Bool
     public var agentInputReminderMinutes: Int
     public var agentPresenceBadgesEnabled: Bool
+    public var speechPreparationEnabled: Bool
+    public var speechSpeed: Double
+    public var speechDescriptionsEnabled: Bool
+    public var speechScreenFallbackEnabled: Bool
     public var resumeAgentSessionsAfterRestart: Bool
     public var confirmQuitMode: ConfirmQuitMode
     public var confirmCloseSurface: Bool
@@ -225,6 +229,10 @@ public struct SettingsFeature {
       agentInputRemindersEnabled = settings.agentInputRemindersEnabled
       agentInputReminderMinutes = settings.agentInputReminderMinutes
       agentPresenceBadgesEnabled = settings.agentPresenceBadgesEnabled
+      speechPreparationEnabled = settings.speechPreparationEnabled
+      speechSpeed = settings.speechSpeed
+      speechDescriptionsEnabled = settings.speechDescriptionsEnabled
+      speechScreenFallbackEnabled = settings.speechScreenFallbackEnabled
       resumeAgentSessionsAfterRestart = settings.resumeAgentSessionsAfterRestart
       confirmQuitMode = settings.confirmQuitMode
       confirmCloseSurface = settings.confirmCloseSurface
@@ -425,6 +433,10 @@ public struct SettingsFeature {
         state.agentInputRemindersEnabled = normalizedSettings.agentInputRemindersEnabled
         state.agentInputReminderMinutes = normalizedSettings.agentInputReminderMinutes
         state.agentPresenceBadgesEnabled = normalizedSettings.agentPresenceBadgesEnabled
+        state.speechPreparationEnabled = normalizedSettings.speechPreparationEnabled
+        state.speechSpeed = normalizedSettings.speechSpeed
+        state.speechDescriptionsEnabled = normalizedSettings.speechDescriptionsEnabled
+        state.speechScreenFallbackEnabled = normalizedSettings.speechScreenFallbackEnabled
         state.resumeAgentSessionsAfterRestart = normalizedSettings.resumeAgentSessionsAfterRestart
         state.confirmQuitMode = normalizedSettings.confirmQuitMode
         state.confirmCloseSurface = normalizedSettings.confirmCloseSurface
@@ -455,6 +467,10 @@ public struct SettingsFeature {
           persist(state),
           shouldPreview ? .run { _ in await notificationSoundClient.play(sound) } : .none
         )
+
+      case .binding(\.speechSpeed):
+        state.speechSpeed = GlobalSettings.normalizedSpeechSpeed(state.speechSpeed)
+        return persist(state)
 
       case .binding(\.agentInputReminderMinutes):
         state.agentInputReminderMinutes = GlobalSettings.normalizedAgentInputReminderMinutes(
@@ -1262,6 +1278,10 @@ extension SettingsFeature.State {
     settings.agentInputRemindersEnabled = agentInputRemindersEnabled
     settings.agentInputReminderMinutes = agentInputReminderMinutes
     settings.agentPresenceBadgesEnabled = agentPresenceBadgesEnabled
+    settings.speechPreparationEnabled = speechPreparationEnabled
+    settings.speechSpeed = speechSpeed
+    settings.speechDescriptionsEnabled = speechDescriptionsEnabled
+    settings.speechScreenFallbackEnabled = speechScreenFallbackEnabled
     settings.resumeAgentSessionsAfterRestart = resumeAgentSessionsAfterRestart
     settings.confirmQuitMode = confirmQuitMode
     settings.confirmCloseSurface = confirmCloseSurface

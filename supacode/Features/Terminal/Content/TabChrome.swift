@@ -57,6 +57,15 @@ final class TerminalTabChrome: TabChrome {
   var progress: TerminalTabProgressDisplay?
   var isReadOnly = false
   var reportedTitle: String?
+  /// An agent runs here, whether or not its badge is shown.
+  var hasAgent = false
+  /// The content's state names an agent session, running or ended.
+  var hasAgentSession = false
+  /// The reading of this terminal's last message.
+  var speech = SpeechReader.State.idle
+
+  /// Whether there may be an agent's message to read aloud.
+  var canSpeak: Bool { hasAgent || hasAgentSession }
 
   var accessory: AnyView? {
     guard !agents.isEmpty else { return nil }

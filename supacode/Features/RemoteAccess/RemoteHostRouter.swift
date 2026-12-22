@@ -110,6 +110,8 @@ final class RemoteHostRouter {
   private let streamIO: RemoteStreamIO
   /// Where `image.paste` saves the images it pastes.
   private let imageStore: RemoteImageStore
+  /// The readings of `speech.get`; they outlive the connection that opened them.
+  private let speechDesk: RemoteSpeechDesk
   /// The missing-hardware-UUID warning goes out once per process, not per start.
   private static var warnedMissingHostID = false
 
@@ -120,7 +122,8 @@ final class RemoteHostRouter {
     appLabel: String? = RemoteHelloMessage.currentAppLabel(),
     clock: any Clock<Duration> = ContinuousClock(),
     streamIO: RemoteStreamIO = .live,
-    imageStore: RemoteImageStore = .live
+    imageStore: RemoteImageStore = .live,
+    speech: RemoteSpeechSource? = nil
   ) {
     self.source = source
     self.hostName = hostName
@@ -129,6 +132,7 @@ final class RemoteHostRouter {
     self.clock = clock
     self.streamIO = streamIO
     self.imageStore = imageStore
+    speechDesk = RemoteSpeechDesk(source: speech, clock: clock)
   }
 
   nonisolated deinit {}
@@ -171,7 +175,8 @@ final class RemoteHostRouter {
     let router = RemoteHostRouter(
       source: RemoteSnapshotSource(store: store, terminalManager: terminalManager),
       hostName: hostName,
-      hostID: hostID
+      hostID: hostID,
+      speech: SpeechControls.shared.service.map { RemoteSpeechSource($0) }
     )
     let connection = RemoteRelayConnection(
       config: config,
@@ -283,6 +288,7 @@ final class RemoteHostRouter {
     dropAllClients()
     // After the closes above, which start a grace per held terminal.
     endAllHolds()
+    speechDesk.endAll()
     watchers.removeAll()
     watchTick?.cancel()
     watchTick = nil
@@ -329,8 +335,8 @@ final class RemoteHostRouter {
       detachRequested(connID: connID, message: message)
     case "input", "image.paste":
       terminalInput(connID: connID, message: message)
-    case "suggest":
-      suggest(connID: connID, message: message)
+    case "suggest", "speech.get", "speech.part", "speech.stop":
+      agentText(connID: connID, message: message)
     case "worktree.new", "worktree.delete", "worktrees.refresh":
       worktreeRequest(connID: connID, message: message)
     case "tab.new", "tab.close", "pane.split", "pane.close":
@@ -1438,6 +1444,44 @@ final class RemoteHostRouter {
       poller.cancel()
       deadline.cancel()
     }
+  }
+
+  /// The messages about what an agent wrote: a suggested answer to it, or its reading.
+  private func agentText(connID: String, message: RemoteInboundMessage) {
+    if message.t == "suggest" {
+      suggest(connID: connID, message: message)
+    } else {
+      speech(connID: connID, message: message)
+    }
+  }
+
+  // MARK: - Speech
+
+  /// The end of the connection drops only the answer: the reading stays for the client's next path.
+  private func speech(connID: String, message: RemoteInboundMessage) {
+    guard clients[connID] != nil else { return }
+    let desk = speechDesk
+    let waitID = UUID()
+    let wait = Task { [weak self] in
+      let answer: any Encodable & Sendable
+      do throws(SpeechError) {
+        answer =
+          switch message.t {
+          case "speech.get": try await desk.get(message, connID: connID)
+          case "speech.part": try await desk.part(message, connID: connID)
+          default: try desk.stop(message)
+          }
+      } catch {
+        routerLogger.info("speech request refused, type: \(message.t), code: \(error.code), connId: \(connID)")
+        answer = RemoteErrorMessage(
+          id: message.id, message: error.message, code: error.code, contentId: message.contentId)
+      }
+      guard let self else { return }
+      requestWaits.remove(waitID: waitID, connID: connID)
+      guard !Task.isCancelled, clients[connID] != nil else { return }
+      reply(connID, answer)
+    }
+    requestWaits.insert(wait, waitID: waitID, connID: connID)
   }
 
   // MARK: - Suggestions

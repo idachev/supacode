@@ -172,6 +172,14 @@ public nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
   public var agentInputRemindersEnabled: Bool
   public var agentInputReminderMinutes: Int
   public var agentPresenceBadgesEnabled: Bool
+  /// When true, the start of an agent's message is synthesised as soon as its turn ends.
+  public var speechPreparationEnabled: Bool
+  /// How fast messages are read aloud; 1 is the voice's own pace.
+  public var speechSpeed: Double
+  /// When true, Haiku says what the code blocks and tables of a message hold.
+  public var speechDescriptionsEnabled: Bool
+  /// When true, a message no agent file holds may be found on the screen by Haiku.
+  public var speechScreenFallbackEnabled: Bool
   /// When true, a pane whose agent was still running before a reboot types and runs the agent's
   /// resume command when its surface is first opened.
   public var resumeAgentSessionsAfterRestart: Bool
@@ -218,6 +226,16 @@ public nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
     min(max(minutes, agentInputReminderMinutesRange.lowerBound), agentInputReminderMinutesRange.upperBound)
   }
 
+  public static let speechSpeedRange = 1.0...2.0
+  public static let speechSpeedStep = 0.05
+
+  /// Within the range and on a whole step, so equal choices are equal numbers.
+  public static func normalizedSpeechSpeed(_ speed: Double) -> Double {
+    guard speed.isFinite else { return Self.default.speechSpeed }
+    let steps = (min(max(speed, speechSpeedRange.lowerBound), speechSpeedRange.upperBound) * 20).rounded()
+    return steps / 20
+  }
+
   public var agentInputReminderDelay: Duration {
     .seconds(Self.normalizedAgentInputReminderMinutes(agentInputReminderMinutes) * 60)
   }
@@ -260,6 +278,10 @@ public nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
     richAgentNotificationsEnabled: true,
     agentInputRemindersEnabled: false,
     agentPresenceBadgesEnabled: true,
+    speechPreparationEnabled: true,
+    speechSpeed: 1.65,
+    speechDescriptionsEnabled: true,
+    speechScreenFallbackEnabled: true,
     resumeAgentSessionsAfterRestart: true,
     confirmQuitMode: .auto,
     confirmCloseSurface: true,
@@ -309,6 +331,10 @@ public nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
     agentInputRemindersEnabled: Bool = false,
     agentInputReminderMinutes: Int = 3,
     agentPresenceBadgesEnabled: Bool = true,
+    speechPreparationEnabled: Bool = true,
+    speechSpeed: Double = 1.65,
+    speechDescriptionsEnabled: Bool = true,
+    speechScreenFallbackEnabled: Bool = true,
     resumeAgentSessionsAfterRestart: Bool = true,
     confirmQuitMode: ConfirmQuitMode = .auto,
     confirmCloseSurface: Bool = true,
@@ -362,6 +388,10 @@ public nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
     self.agentInputRemindersEnabled = agentInputRemindersEnabled
     self.agentInputReminderMinutes = Self.normalizedAgentInputReminderMinutes(agentInputReminderMinutes)
     self.agentPresenceBadgesEnabled = agentPresenceBadgesEnabled
+    self.speechPreparationEnabled = speechPreparationEnabled
+    self.speechSpeed = Self.normalizedSpeechSpeed(speechSpeed)
+    self.speechDescriptionsEnabled = speechDescriptionsEnabled
+    self.speechScreenFallbackEnabled = speechScreenFallbackEnabled
     self.resumeAgentSessionsAfterRestart = resumeAgentSessionsAfterRestart
     self.confirmQuitMode = confirmQuitMode
     self.confirmCloseSurface = confirmCloseSurface
@@ -543,6 +573,17 @@ public nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
     richAgentNotificationsEnabled =
       try container.decodeIfPresent(Bool.self, forKey: .richAgentNotificationsEnabled)
       ?? Self.default.richAgentNotificationsEnabled
+    speechPreparationEnabled =
+      try container.decodeIfPresent(Bool.self, forKey: .speechPreparationEnabled)
+      ?? Self.default.speechPreparationEnabled
+    speechSpeed = Self.normalizedSpeechSpeed(
+      try container.decodeIfPresent(Double.self, forKey: .speechSpeed) ?? Self.default.speechSpeed)
+    speechDescriptionsEnabled =
+      try container.decodeIfPresent(Bool.self, forKey: .speechDescriptionsEnabled)
+      ?? Self.default.speechDescriptionsEnabled
+    speechScreenFallbackEnabled =
+      try container.decodeIfPresent(Bool.self, forKey: .speechScreenFallbackEnabled)
+      ?? Self.default.speechScreenFallbackEnabled
     agentInputRemindersEnabled =
       try container.decodeIfPresent(Bool.self, forKey: .agentInputRemindersEnabled)
       ?? Self.default.agentInputRemindersEnabled
