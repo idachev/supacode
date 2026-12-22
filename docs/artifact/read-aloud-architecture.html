@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Supacode Read Aloud Architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&display=swap">
+<style>
+/* Layout: one reading column; the three hops (phone, Cloudflare, Mac) keep one colour each everywhere. */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --fg: #1b2330;
+  --muted: #5b6676;
+  --line: #d5dae2;
+  --phone: #6a4fc7;
+  --phone-soft: #efebfb;
+  --edge: #c26a12;
+  --edge-soft: #fbf0e3;
+  --mac: #127a6a;
+  --mac-soft: #e3f4f1;
+  --ext: #8a8f99;
+  --code-bg: #eef1f5;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151c; --surface: #181e27; --fg: #e4e8ee; --muted: #9aa5b5; --line: #2c3542;
+    --phone: #a993f5; --phone-soft: #241d3d; --edge: #f0a04b; --edge-soft: #33240f;
+    --mac: #4fc7b3; --mac-soft: #0f2c28; --ext: #7d8592; --code-bg: #1f2631;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11151c; --surface: #181e27; --fg: #e4e8ee; --muted: #9aa5b5; --line: #2c3542;
+  --phone: #a993f5; --phone-soft: #241d3d; --edge: #f0a04b; --edge-soft: #33240f;
+  --mac: #4fc7b3; --mac-soft: #0f2c28; --ext: #7d8592; --code-bg: #1f2631;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 15px/1.6 var(--font-body);
+}
+main {
+  max-width: 1000px; margin: 0 auto;
+  padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 40px;
+}
+header { display: grid; gap: 10px; }
+.eyebrow { font: 500 12px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+h1 { font: 600 clamp(28px, 5vw, 40px)/1.1 var(--font-display); margin: 0; text-wrap: balance; }
+h2 { font: 600 22px/1.2 var(--font-display); margin: 0 0 12px; text-wrap: balance; }
+h3 { font: 600 15px/1.3 var(--font-body); margin: 0; }
+p { margin: 0; max-width: 68ch; }
+.lede { color: var(--muted); font-size: 16px; }
+code, .mono { font-family: var(--font-mono); font-size: .88em; }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+section { display: grid; gap: 14px; min-width: 0; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.dot.phone { background: var(--phone); } .dot.edge { background: var(--edge); } .dot.mac { background: var(--mac); } .dot.ext { background: var(--ext); }
+
+.diagram { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.diagram svg { display: block; width: 100%; min-width: 600px; height: auto; }
+svg text { font-family: var(--font-body); fill: var(--fg); }
+svg .mono { font-family: var(--font-mono); }
+svg .muted { fill: var(--muted); }
+svg .zone-phone { fill: var(--phone-soft); stroke: var(--phone); }
+svg .zone-edge { fill: var(--edge-soft); stroke: var(--edge); }
+svg .zone-mac { fill: var(--mac-soft); stroke: var(--mac); }
+svg .box { fill: var(--surface); stroke: var(--line); }
+svg .ext-box { fill: var(--surface); stroke: var(--ext); stroke-dasharray: 5 4; }
+svg .label-phone { fill: var(--phone); } svg .label-edge { fill: var(--edge); } svg .label-mac { fill: var(--mac); }
+svg .wire { stroke: var(--fg); stroke-width: 1.6; fill: none; }
+svg .wire-ext { stroke: var(--ext); stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; }
+svg .arrowhead { fill: var(--fg); } svg .arrowhead-ext { fill: var(--ext); }
+
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+th { font: 500 12px/1.3 var(--font-mono); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); background: var(--bg); }
+tr:last-child td { border-bottom: 0; }
+.tag { display: inline-block; font: 500 11px/1.6 var(--font-mono); padding: 0 7px; border-radius: 999px; white-space: nowrap; }
+.tag.phone { background: var(--phone-soft); color: var(--phone); }
+.tag.edge { background: var(--edge-soft); color: var(--edge); }
+.tag.mac { background: var(--mac-soft); color: var(--mac); }
+.tag.none { background: var(--code-bg); color: var(--muted); }
+
+.flows { display: grid; gap: 12px; }
+.flow { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; min-width: 0; }
+.flow ol { margin: 0; padding-left: 22px; display: grid; gap: 4px; }
+.flow li { padding-left: 2px; }
+.hop { font: 500 11px/1 var(--font-mono); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+
+.notes { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.note { border-left: 3px solid var(--line); padding: 2px 0 2px 12px; display: grid; gap: 4px; min-width: 0; }
+.note.edge { border-left-color: var(--edge); } .note.mac { border-left-color: var(--mac); } .note.phone { border-left-color: var(--phone); }
+.note p { color: var(--muted); font-size: 14px; }
+footer { color: var(--muted); font-size: 13px; }
+a { color: inherit; }
+
+.steps5 { display: grid; }
+svg .hot { fill: var(--mac); } svg .hot-text { fill: var(--bg); }
+svg .stop { fill: var(--edge-soft); stroke: var(--edge); }
+svg .lane { stroke: var(--line); stroke-width: 1.5; }
+svg .wire-mac { stroke: var(--mac); stroke-width: 2; fill: none; }
+svg .bar-sound { fill: var(--mac-soft); stroke: var(--mac); } svg .bar-work { fill: var(--edge); }
+figure { margin: 0; display: grid; gap: 8px; min-width: 0; }
+figcaption { color: var(--muted); font-size: 14px; max-width: 72ch; }
+.swap { display: grid; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.swap div { display: grid; grid-template-columns: minmax(0,1fr) 28px minmax(0,1fr); gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: center; }
+.swap div:last-child { border-bottom: 0; }
+.swap span { min-width: 0; overflow-wrap: anywhere; }
+.swap i { font-style: normal; color: var(--mac); text-align: center; }
+.swap b { font-weight: 600; color: var(--mac); }
+.state { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.state > * { border-radius: 10px; padding: 12px 14px; font-size: 14px; border: 1px solid var(--line); background: var(--surface); }
+.state .done { background: var(--mac-soft); border-color: var(--mac); }
+.state strong { display: block; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Как Supacode чете на глас последното съобщение на агента</h1>
+    <p class="lede">Mac намира съобщението, прави текста и звука. Всички клиенти само пускат готовия звук.</p>
+    <div class="legend"><span><i class="dot mac"></i>Mac</span><span><i class="dot edge"></i>Мрежа</span><span><i class="dot phone"></i>Клиент</span><span><i class="dot ext"></i>Резервен път</span></div>
+  </header>
+  <section><figure><div class="diagram"><svg viewBox="0 0 980 384" role="img" aria-label="Път на съобщението от терминала на агента до звука на Mac, Android, web и друг Mac"><defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowhead" d="M0 0 10 5 0 10z"/></marker></defs><rect class="zone-mac" x="10" y="10" width="960" height="250" rx="12"/><text class="label-mac" x="28" y="36" font-size="14" text-anchor="start" font-weight="600">Mac: цялата работа е тук</text><rect class="box" x="28" y="60" width="172" height="64" rx="8"/><text class="" x="114.0" y="88.5" text-anchor="middle" font-size="14" font-weight="600">Терминал</text><text class="muted " x="114.0" y="105.5" text-anchor="middle" font-size="12">процесът на агента</text><rect class="box" x="216" y="60" width="172" height="64" rx="8"/><text class="" x="302.0" y="88.5" text-anchor="middle" font-size="14" font-weight="600">Коя сесия?</text><text class="muted " x="302.0" y="105.5" text-anchor="middle" font-size="12">процес, после запис</text><rect class="box" x="404" y="60" width="172" height="64" rx="8"/><text class="" x="490.0" y="88.5" text-anchor="middle" font-size="14" font-weight="600">Последно съобщение</text><text class="muted " x="490.0" y="105.5" text-anchor="middle" font-size="12">от файла на агента</text><rect class="box" x="592" y="60" width="172" height="64" rx="8"/><text class="" x="678.0" y="88.5" text-anchor="middle" font-size="14" font-weight="600">Текст за четене</text><text class="muted " x="678.0" y="105.5" text-anchor="middle" font-size="12">без код и адреси</text><rect class="box" x="780" y="60" width="172" height="64" rx="8"/><text class="" x="866.0" y="88.5" text-anchor="middle" font-size="14" font-weight="600">Гласът</text><text class="muted " x="866.0" y="105.5" text-anchor="middle" font-size="12">процес с модела</text><path class="wire" d="M200 92H214" marker-end="url(#a1)"/><path class="wire" d="M388 92H402" marker-end="url(#a1)"/><path class="wire" d="M576 92H590" marker-end="url(#a1)"/><path class="wire" d="M764 92H778" marker-end="url(#a1)"/><rect class="box" x="780" y="176" width="172" height="58" rx="8"/><text class="" x="866.0" y="201.5" text-anchor="middle" font-size="14" font-weight="600">Готови части</text><text class="muted " x="866.0" y="218.5" text-anchor="middle" font-size="12">m4a, пазят се 7 дни</text><path class="wire" d="M866 124V174" marker-end="url(#a1)"/><text class="muted" x="874" y="154" text-anchor="start" font-size="12">звук</text><rect class="ext-box" x="404" y="176" width="172" height="58" rx="8"/><text class="" x="490.0" y="201.5" text-anchor="middle" font-size="14" font-weight="600">Екранът + Haiku</text><text class="muted " x="490.0" y="218.5" text-anchor="middle" font-size="12">само без файл</text><path class="wire" d="M302 124V205H402" marker-end="url(#a1)"/><text class="muted" x="310" y="198" text-anchor="start" font-size="12">не се знае</text><path class="wire" d="M576 205H678V126" marker-end="url(#a1)"/><text class="muted" x="586" y="222" text-anchor="start" font-size="12">редовете на съобщението</text><rect class="zone-mac" x="780" y="312" width="172" height="56" rx="8"/><text class="" x="866.0" y="336.5" text-anchor="middle" font-size="14" font-weight="600">Този Mac</text><text class="muted " x="866.0" y="353.5" text-anchor="middle" font-size="12">бутон, меню, ⇧⌘L</text><path class="wire" d="M866 234V310" marker-end="url(#a1)"/><rect class="zone-edge" x="500" y="312" width="190" height="56" rx="8"/><text class="" x="595.0" y="336.5" text-anchor="middle" font-size="14" font-weight="600">Локална мрежа или relay</text><text class="muted " x="595.0" y="353.5" text-anchor="middle" font-size="12">препраща заявките</text><path class="wire" d="M800 234V272H640V310" marker-end="url(#a1)"/><text class="muted" x="650" y="290" text-anchor="start" font-size="12">текст + части</text><rect class="zone-phone" x="28" y="312" width="134" height="56" rx="8"/><text class="" x="95.0" y="336.5" text-anchor="middle" font-size="14" font-weight="600">Android</text><text class="muted " x="95.0" y="353.5" text-anchor="middle" font-size="12">иска част по част</text><rect class="zone-phone" x="176" y="312" width="134" height="56" rx="8"/><text class="" x="243.0" y="336.5" text-anchor="middle" font-size="14" font-weight="600">Web app</text><text class="muted " x="243.0" y="353.5" text-anchor="middle" font-size="12">иска част по част</text><rect class="zone-phone" x="324" y="312" width="134" height="56" rx="8"/><text class="" x="391.0" y="336.5" text-anchor="middle" font-size="14" font-weight="600">Друг Mac</text><text class="muted " x="391.0" y="353.5" text-anchor="middle" font-size="12">иска част по част</text><path class="wire" d="M500 340H460" marker-end="url(#a1)"/></svg></div><figcaption>Телефонът не чете файлове и няма глас. Той получава готов текст и готови звукови части.</figcaption></figure></section>
+  <section><h2>Кое съобщение се чете</h2><figure><div class="diagram"><svg viewBox="0 0 990 356" role="img" aria-label="Дърво на решенията за намиране на сесията и съобщението"><defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowhead" d="M0 0 10 5 0 10z"/></marker></defs><rect class="box" x="20" y="150" width="150" height="60" rx="8"/><text class="" x="95.0" y="176.5" text-anchor="middle" font-size="14" font-weight="600">„Прочети“</text><text class="muted " x="95.0" y="193.5" text-anchor="middle" font-size="12">таб X</text><rect class="box" x="220" y="20" width="250" height="60" rx="8"/><text class="" x="345.0" y="46.5" text-anchor="middle" font-size="14" font-weight="600">Процесът в терминала</text><text class="muted " x="345.0" y="63.5" text-anchor="middle" font-size="12">pid + час на старт съвпадат</text><rect class="box" x="220" y="150" width="250" height="60" rx="8"/><text class="" x="345.0" y="176.5" text-anchor="middle" font-size="14" font-weight="600">Записът на таба</text><text class="muted " x="345.0" y="193.5" text-anchor="middle" font-size="12">Claude или Codex</text><rect class="box" x="220" y="280" width="250" height="60" rx="8"/><text class="" x="345.0" y="306.5" text-anchor="middle" font-size="14" font-weight="600">Нищо сигурно</text><text class="muted " x="345.0" y="323.5" text-anchor="middle" font-size="12">или терминал през SSH</text><path class="wire" d="M170 180H195V50H218" marker-end="url(#a2)"/><path class="wire" d="M345 80V148" marker-end="url(#a2)"/><text class="muted" x="353" y="118" text-anchor="start" font-size="12">не съвпада</text><path class="wire" d="M345 210V278" marker-end="url(#a2)"/><text class="muted" x="353" y="248" text-anchor="start" font-size="12">друг агент държи терминала</text><rect class="box" x="560" y="85" width="230" height="60" rx="8"/><text class="" x="675.0" y="111.5" text-anchor="middle" font-size="14" font-weight="600">Файлът на разговора</text><text class="muted " x="675.0" y="128.5" text-anchor="middle" font-size="12">само текущият ход</text><path class="wire" d="M470 50H515V105H558" marker-end="url(#a2)"/><text class="muted" x="522" y="72" text-anchor="start" font-size="12">точната сесия</text><path class="wire" d="M470 180H515V125H558" marker-end="url(#a2)"/><text class="muted" x="522" y="172" text-anchor="start" font-size="12">нищо не противоречи</text><rect class="ext-box" x="560" y="280" width="230" height="60" rx="8"/><text class="" x="675.0" y="306.5" text-anchor="middle" font-size="14" font-weight="600">Екранът</text><text class="muted " x="675.0" y="323.5" text-anchor="middle" font-size="12">Haiku сочи номера на редове</text><path class="wire" d="M470 310H558" marker-end="url(#a2)"/><rect class="hot" x="828" y="20" width="154" height="60" rx="8"/><text class="hot-text" x="905.0" y="46.5" text-anchor="middle" font-size="14" font-weight="600">Текст</text><text class="muted hot-text" x="905.0" y="63.5" text-anchor="middle" font-size="12">прочита се</text><path class="wire" d="M790 105H809V50H826" marker-end="url(#a2)"/><rect class="stop" x="828" y="130" width="154" height="60" rx="8"/><text class="" x="905.0" y="156.5" text-anchor="middle" font-size="14" font-weight="600">Грешка</text><text class="muted " x="905.0" y="173.5" text-anchor="middle" font-size="12">ходът е без текст</text><path class="wire" d="M790 125H809V160H826" marker-end="url(#a2)"/><rect class="stop" x="828" y="280" width="154" height="60" rx="8"/><text class="" x="905.0" y="306.5" text-anchor="middle" font-size="14" font-weight="600">Приблизително</text><text class="muted " x="905.0" y="323.5" text-anchor="middle" font-size="12">и клиентът го казва</text><path class="wire" d="M790 310H826" marker-end="url(#a2)"/></svg></div><figcaption>Грешно съобщение е по-лошо от грешка. Затова всяко противоречие отхвърля кандидата, а по-стар ход никога не се чете вместо текущия.</figcaption></figure></section>
+  <section><h2>От Markdown до реч</h2><div class="swap"><div><span><code>```swift … ```</code></span><i>→</i><span><b>едно изречение какво прави кодът</b> (Haiku)</span></div><div><span><code>supacode/App/Main.swift</code></span><i>→</i><span><b>Main.swift</b></span></div><div><span><code>[упътването](https://…)</code></span><i>→</i><span><b>упътването</b></span></div><div><span><code>https://example.com/x?y=1</code></span><i>→</i><span><b>линк</b></span></div><div><span><code>0322f709</code>, UUID, emoji</span><i>→</i><span><b>нищо</b></span></div><div><span><code>| Име | Брой |</code></span><i>→</i><span><b>какво има в таблицата</b> (Haiku)</span></div><div><span><code>[мъж]</code> (би сменил гласа)</span><i>→</i><span><b>мъж</b>, без скоби</span></div></div></section>
+  <section><h2>Звукът изпреварва слушателя</h2><figure><div class="diagram"><svg viewBox="0 0 1000 150" role="img" aria-label="Времето за правене на четири части сравнено с тяхната дължина"><defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowhead" d="M0 0 10 5 0 10z"/></marker></defs><text class="muted" x="10" y="64" font-size="13" text-anchor="start" font-weight="400">звук</text><text class="muted" x="10" y="126" font-size="13" text-anchor="start" font-weight="400">работа</text><rect class="bar-sound" x="90.0" y="38" width="82.5" height="42" rx="6"/><text class="" x="131.245" y="56" font-size="13" text-anchor="middle" font-weight="600">част 0</text><text class="muted" x="131.245" y="72" font-size="12" text-anchor="middle" font-weight="400">5,6 s</text><rect class="bar-work" x="90.0" y="106" width="11.5" height="30" rx="2"/><rect class="bar-sound" x="176.5" y="38" width="248.3" height="42" rx="6"/><text class="" x="300.66" y="56" font-size="13" text-anchor="middle" font-weight="600">част 1</text><text class="muted" x="300.66" y="72" font-size="12" text-anchor="middle" font-weight="400">16,3 s</text><rect class="bar-work" x="103.0" y="106" width="5.0" height="30" rx="2"/><rect class="bar-sound" x="428.8" y="38" width="266.6" height="42" rx="6"/><text class="" x="562.145" y="56" font-size="13" text-anchor="middle" font-weight="600">част 2</text><text class="muted" x="562.145" y="72" font-size="12" text-anchor="middle" font-weight="400">17,5 s</text><rect class="bar-work" x="109.5" y="106" width="4.9" height="30" rx="2"/><rect class="bar-sound" x="699.5" y="38" width="266.6" height="42" rx="6"/><text class="" x="832.7750000000001" y="56" font-size="13" text-anchor="middle" font-weight="600">част 3</text><text class="muted" x="832.7750000000001" y="72" font-size="12" text-anchor="middle" font-weight="400">17,5 s</text><rect class="bar-work" x="115.9" y="106" width="5.0" height="30" rx="2"/><text class="" x="134.39499999999998" y="126" font-size="13" text-anchor="start" font-weight="400">2,1 s работа за 56,8 s звук; първият звук след 0,84 s</text></svg></div><figcaption>Измерено на този Mac на 22.12.2026 с модела bgmtts3-fast при нормална скорост. Зареждането на модела отнема още 0,4 до 1,7 s и се прави веднъж. Мащабът на двата реда е един и същ.</figcaption></figure>
+    <div class="notes">
+      <div class="note mac"><h3>Глас и скорост</h3><p>Мъжки глас 3 на 1,65. Скоростта се сменя в Settings на Mac и важи за всички клиенти.</p></div>
+      <div class="note mac"><h3>Един процес, една опашка</h3><p>Това, което някой чака, минава преди подготовката. След 10 минути без работа процесът спира.</p></div>
+      <div class="note edge"><h3>Повреден звук</h3><p>Изречение с грешка се прави пак до 3 пъти. После четенето спира с грешка, а не прескача изречението.</p></div>
+      <div class="note mac"><h3>Подготовка</h3><p>Когато ходът на агента свърши, първата част се прави предварително. Така бутонът пуска звук веднага.</p></div>
+    </div>
+  </section>
+  <section><h2>Как звукът стига до телефона</h2><figure><div class="diagram"><svg viewBox="0 0 990 430" role="img" aria-label="Последователност на съобщенията между телефона и Mac"><defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowhead" d="M0 0 10 5 0 10z"/></marker></defs><rect class="zone-phone" x="25" y="10" width="190" height="38" rx="8"/><text class="" x="120.0" y="33.5" text-anchor="middle" font-size="14" font-weight="600">Телефон или web</text><path class="lane" d="M120 48V420"/><rect class="zone-edge" x="385" y="10" width="190" height="38" rx="8"/><text class="" x="480.0" y="33.5" text-anchor="middle" font-size="14" font-weight="600">Локална мрежа / relay</text><path class="lane" d="M480 48V420"/><rect class="zone-mac" x="765" y="10" width="190" height="38" rx="8"/><text class="" x="860.0" y="33.5" text-anchor="middle" font-size="14" font-weight="600">Mac</text><path class="lane" d="M860 48V420"/><path class="wire" d="M128 86H851" marker-end="url(#a4)"/><rect x="294" y="66" width="126" height="17" fill="var(--surface)"/><text class="mono" x="300" y="79" font-size="12">speech.get (таб)</text><path class="wire" d="M852 122H129" marker-end="url(#a4)"/><rect x="294" y="102" width="190" height="17" fill="var(--surface)"/><text class="mono" x="300" y="115" font-size="12">speechId, текст за четене</text><path class="wire" d="M128 166H851" marker-end="url(#a4)"/><rect x="294" y="146" width="104" height="17" fill="var(--surface)"/><text class="mono" x="300" y="159" font-size="12">speech.part 0</text><path class="wire" d="M852 202H129" marker-end="url(#a4)"/><rect x="294" y="182" width="76" height="17" fill="var(--surface)"/><text class="mono" x="300" y="195" font-size="12">звук, 5 s</text><path class="wire" d="M128 246H851" marker-end="url(#a4)"/><rect x="294" y="226" width="104" height="17" fill="var(--surface)"/><text class="mono" x="300" y="239" font-size="12">speech.part 1</text><path class="wire" d="M852 282H129" marker-end="url(#a4)"/><rect x="294" y="262" width="83" height="17" fill="var(--surface)"/><text class="mono" x="300" y="275" font-size="12">звук, 15 s</text><rect class="zone-phone" x="112" y="202" width="16" height="190" rx="4"/><text class="label-phone" x="104" y="300" font-size="13" text-anchor="end" font-weight="600">свири</text><path class="wire" d="M128 340H851" marker-end="url(#a4)"/><rect x="294" y="320" width="104" height="17" fill="var(--surface)"/><text class="mono" x="300" y="333" font-size="12">speech.part 2</text><path class="wire" d="M852 376H129" marker-end="url(#a4)"/><rect x="294" y="356" width="126" height="17" fill="var(--surface)"/><text class="mono" x="300" y="369" font-size="12">звук, last: true</text><rect class="hot" x="852" y="86" width="16" height="290" rx="4"/><text class="label-mac" x="876" y="230" font-size="13" text-anchor="start" font-weight="600">прави частите</text></svg></div><figcaption>Клиентът иска една част напред, докато предишната свири. Стоп значи просто да не иска повече. Ако телефонът смени Wi-Fi с мобилна мрежа, продължава със същия speechId.</figcaption></figure></section>
+  <section><h2>Граници</h2>
+    <div class="notes">
+      <div class="note mac"><h3>Гласът е без мрежа</h3><p>Моделът се сваля веднъж, с проверка по SHA-256. Процесът не получава ключове и настройки на worktree.</p></div>
+      <div class="note phone"><h3>Текстът отива само при твоите клиенти</h3><p>През локалната мрежа или твоя relay. Не се записва в логове. Relay вижда трафика, както при терминалите.</p></div>
+      <div class="note edge"><h3>Две изключения: Haiku</h3><p>Съобщение с код или таблица отива към твоя Claude акаунт за описание. При резервния път отиват последните 150 реда от екрана. Всяко има ключ в Settings.</p></div>
+      <div class="note mac"><h3>Агентът не се пипа</h3><p>Четенето не буди, не спира и не пише в терминална сесия.</p></div>
+    </div>
+  </section>
+  <section><h2>Докъде е кодът на 22.12.2026</h2>
+    <div class="state">
+      <div class="done"><strong>Mac</strong>Готово с тестове, пробвано с Claude и Codex. Бутонът и настройките чакат поглед на екран</div>
+      <div class="done"><strong>Протокол</strong>Готово, пробвано през relay и LAN</div>
+      <div class="done"><strong>Android и web</strong>Готово, пробвано с emulator и Chrome срещу истински host</div>
+      <div><strong>Предстои</strong>Проба на истински телефон и прозорец Remote Mac на живо</div>
+    </div>
+  </section>
+  <footer>Пълният дизайн: <a href="../plans/2026-12-22-read-last-message-aloud-design.md">docs/plans/2026-12-22-read-last-message-aloud-design.md</a>. Глас: bgmtts3-fast, Глас БГ / BRAIN++ (CC BY 4.0), по Kartoffel-TinyVoca-v0.4 на Sebastian Bodza.</footer>
+</main>
+</body>
+</html>
