@@ -3589,14 +3589,15 @@ struct RepositoriesFeatureTests {
     }
   }
 
-  @Test func requestArchiveWorktreeShowsConfirmation() async {
+  @Test(.dependencies) func requestArchiveWorktreeShowsConfirmation() async {
     let worktree = makeWorktree(id: "/tmp/wt", name: "owl")
     let repository = makeRepository(id: "/tmp/repo", worktrees: [worktree])
+    @Shared(.settingsFile) var settingsFile
+    $settingsFile.withLock { $0.global.shortcutOverrides = [.archivedWorktrees: .layoutIndependent] }
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     }
 
-    let archivedDisplay = AppShortcuts.archivedWorktrees.display
     let expectedAlert = AlertState<RepositoriesFeature.Alert> {
       TextState("Archive worktree?")
     } actions: {
@@ -3608,7 +3609,7 @@ struct RepositoriesFeatureTests {
       }
     } message: {
       TextState(
-        "You can find \(worktree.name) later in Menu Bar > Worktrees > Archived Worktrees (\(archivedDisplay))."
+        "You can find \(worktree.name) later in Menu Bar > Worktrees > Archived Worktrees (⌘⌃↩)."
       )
     }
 
@@ -4862,7 +4863,7 @@ struct RepositoriesFeatureTests {
     await store.send(.alert(.dismiss)) { $0.alert = nil }
   }
 
-  @Test func requestArchiveWorktreesShowsBatchConfirmation() async {
+  @Test(.dependencies) func requestArchiveWorktreesShowsBatchConfirmation() async {
     let worktree1 = makeWorktree(id: "/tmp/repo/wt1", name: "owl", repoRoot: "/tmp/repo")
     let worktree2 = makeWorktree(id: "/tmp/repo/wt2", name: "hawk", repoRoot: "/tmp/repo")
     let repository = makeRepository(id: "/tmp/repo", worktrees: [worktree1, worktree2])
@@ -4870,11 +4871,12 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature.ArchiveWorktreeTarget(worktreeID: worktree1.id, repositoryID: repository.id),
       RepositoriesFeature.ArchiveWorktreeTarget(worktreeID: worktree2.id, repositoryID: repository.id),
     ]
+    @Shared(.settingsFile) var settingsFile
+    $settingsFile.withLock { $0.global.shortcutOverrides = [.archivedWorktrees: .layoutIndependent] }
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     }
 
-    let archivedDisplay = AppShortcuts.archivedWorktrees.display
     let expectedAlert = AlertState<RepositoriesFeature.Alert> {
       TextState("Archive 2 worktrees?")
     } actions: {
@@ -4886,7 +4888,7 @@ struct RepositoriesFeatureTests {
       }
     } message: {
       TextState(
-        "You can find them later in Menu Bar > Worktrees > Archived Worktrees (\(archivedDisplay))."
+        "You can find them later in Menu Bar > Worktrees > Archived Worktrees (⌘⌃↩)."
       )
     }
 

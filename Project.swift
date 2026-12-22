@@ -74,6 +74,7 @@ let testDependencies: [TargetDependency] = [
 // whole suite at a single main thread.
 let sharedTestSupportSources: [Path] = [
   "supacodeTests/AgentPresence+TestHelpers.swift",
+  "supacodeTests/AppShortcutOverrideTestSupport.swift",
   "supacodeTests/BrandedIDTestSupport.swift",
   "supacodeTests/LoginShellTestSupport.swift",
   "supacodeTests/ProcessTestSupport.swift",

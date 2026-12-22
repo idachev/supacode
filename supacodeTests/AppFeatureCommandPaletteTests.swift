@@ -501,6 +501,8 @@ struct AppFeatureCommandPaletteTests {
     let repository = makeRepository(id: "/tmp/repo-archive", worktrees: [worktree])
     var repositoriesState = RepositoriesFeature.State()
     repositoriesState.repositories = [repository]
+    @Shared(.settingsFile) var settingsFile
+    $settingsFile.withLock { $0.global.shortcutOverrides = [.archivedWorktrees: .layoutIndependent] }
     let store = TestStore(
       initialState: AppFeature.State(
         repositories: repositoriesState,
@@ -510,7 +512,6 @@ struct AppFeatureCommandPaletteTests {
       AppFeature()
     }
 
-    let archivedDisplay = AppShortcuts.archivedWorktrees.display
     let expectedAlert = AlertState<RepositoriesFeature.Alert> {
       TextState("Archive worktree?")
     } actions: {
@@ -522,7 +523,7 @@ struct AppFeatureCommandPaletteTests {
       }
     } message: {
       TextState(
-        "You can find \(worktree.name) later in Menu Bar > Worktrees > Archived Worktrees (\(archivedDisplay))."
+        "You can find \(worktree.name) later in Menu Bar > Worktrees > Archived Worktrees (⌘⌃↩)."
       )
     }
 
