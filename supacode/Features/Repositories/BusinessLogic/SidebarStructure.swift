@@ -43,7 +43,7 @@ enum SidebarActiveClassification: Int, CaseIterable, Comparable, Sendable {
   static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 
   /// Pure classifier driven by four leaf-local flags. Returns `nil` for rows
-  /// that don't belong in Active (no unread, no awaiting, no agent, no script).
+  /// that don't belong in Active (no awaiting, no agent, no script, no command; unread alone is not enough).
   static func classify(
     hasUnread: Bool,
     hasAwaiting: Bool,
@@ -74,7 +74,7 @@ enum SidebarActiveClassification: Int, CaseIterable, Comparable, Sendable {
       hasUnread: state.hasUnseenNotifications,
       hasAwaiting: state.hasAgentAwaitingInput,
       hasAgent: !state.agents.isEmpty,
-      hasRunning: !state.runningScripts.isEmpty
+      hasRunning: !state.runningScripts.isEmpty || state.hasRunningCommand
     )
   }
 }

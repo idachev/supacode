@@ -117,6 +117,8 @@ nonisolated struct TerminalClient: Sendable {
     case toggleWindowModeForFocusedPane(Worktree)
     case renameTab(Worktree, tabID: TabID, title: String)
     case prune(keeping: Set<Worktree.ID>, protectingRepositoryIDs: Set<Repository.ID>)
+    /// The user removed these repositories: their worktrees' sessions end.
+    case endRepositorySessions(Set<Repository.ID>)
     /// Explicitly deleted worktree: its layout, sessions, and persisted record
     /// go with it, host or no host.
     case removeWorktreeLayout(worktreeID: Worktree.ID, remoteHost: RemoteHost?)

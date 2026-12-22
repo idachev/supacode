@@ -93,9 +93,13 @@ nonisolated final class ZmxRemoteStream: @unchecked Sendable {
 
   /// The zmx socket of a Supacode content, in the socket dir the app uses.
   static func socketPath(contentID: UUID) -> String {
+    socketPath(sessionName: ZmxSessionID.make(surfaceID: contentID))
+  }
+
+  static func socketPath(sessionName: String) -> String {
     let dir = ZmxSocketBudget.socketDir()
     let separator = dir.hasSuffix("/") ? "" : "/"
-    return dir + separator + ZmxSessionID.make(surfaceID: contentID)
+    return dir + separator + sessionName
   }
 
   /// Connects, requests the screen with up to `scrollbackRows` rows of history,
@@ -331,10 +335,7 @@ nonisolated final class ZmxRemoteStream: @unchecked Sendable {
   /// Blocking: call it off the main actor.
   static func ptySize(socketPath: String) -> (columns: Int, rows: Int)? {
     guard
-      let info = requestOnce(
-        socketPath: socketPath, request: ZmxIPCFrameEncoder.frame(tag: ZmxIPCFrameEncoder.infoTag, payload: []),
-        replyTag: ZmxIPCFrameEncoder.infoTag, timeoutMilliseconds: 1500),
-      let pid = ZmxIPCFrameEncoder.infoPID(info), pid > 0,
+      let pid = sessionPID(socketPath: socketPath),
       let terminal = controllingTerminal(pid: pid),
       let name = deviceName(terminal)
     else { return nil }
@@ -344,6 +345,18 @@ nonisolated final class ZmxRemoteStream: @unchecked Sendable {
     var window = winsize()
     guard ioctl(device, TIOCGWINSZ, &window) == 0, window.ws_col > 0, window.ws_row > 0 else { return nil }
     return (Int(window.ws_col), Int(window.ws_row))
+  }
+
+  /// The pid of the session's first process, nil when the session is not running.
+  /// Blocking: call it off the main actor.
+  static func sessionPID(socketPath: String) -> pid_t? {
+    guard
+      let info = requestOnce(
+        socketPath: socketPath, request: ZmxIPCFrameEncoder.frame(tag: ZmxIPCFrameEncoder.infoTag, payload: []),
+        replyTag: ZmxIPCFrameEncoder.infoTag, timeoutMilliseconds: 1500),
+      let pid = ZmxIPCFrameEncoder.infoPID(info), pid > 0
+    else { return nil }
+    return pid
   }
 
   /// The `/dev` name of the character device `device` (`ttys004`), nil when there is none.

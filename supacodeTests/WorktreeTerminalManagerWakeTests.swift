@@ -20,11 +20,12 @@ struct WorktreeTerminalManagerWakeTests {
     let worktree: Worktree
     let tab: TabItem
     let requests: LockIsolated<[ContentRequest]>
+    let killed: AsyncStream<String>
   }
 
   /// A hydrated layout of a never-opened worktree (no host yet), with one
   /// terminal tab, and a factory that records each request.
-  private func makeHarness() -> Harness {
+  private func makeHarness(isArchived: Bool = false) -> Harness {
     let path = "/tmp/repo/wt-background-wake"
     let worktree = Worktree(
       id: WorktreeID(path),
@@ -44,14 +45,34 @@ struct WorktreeTerminalManagerWakeTests {
       panes: [Pane(id: paneID, tabs: [tab], selectedTabID: tab.id)],
       focusedPaneID: paneID
     )
+    let (killed, killSignal) = AsyncStream<String>.makeStream()
     let manager = withDependencies {
       $0.settingsFileStorage = .inMemory()
       $0.defaultAppStorage = .inMemory
-      $0.zmxClient = .noop
+      $0.zmxClient = ZmxClient(
+        executableURL: { nil },
+        isBundled: { true },
+        killSession: { killSignal.yield($0) },
+        killRemoteSession: { _, _ in },
+        listSessionsWithClients: { [] }
+      )
     } operation: {
       WorktreeTerminalManager(runtime: GhosttyRuntime())
     }
-    var state = AppFeature.State(repositories: RepositoriesFeature.State(), settings: SettingsFeature.State())
+    let repository = Repository(
+      id: RepositoryID("/tmp/repo"),
+      rootURL: URL(fileURLWithPath: "/tmp/repo"),
+      name: "repo",
+      worktrees: [worktree]
+    )
+    var state = AppFeature.State(
+      repositories: RepositoriesFeature.State(reconciledRepositories: [repository]),
+      settings: SettingsFeature.State())
+    if isArchived {
+      state.repositories.$sidebar.withLock {
+        $0.insert(worktree: worktree.id, in: repository.id, bucket: .archived, item: .init(archivedAt: Date()))
+      }
+    }
     state.terminals.layouts = [LayoutFeature.State(id: worktree.id, layout: layout)]
     let requests = LockIsolated<[ContentRequest]>([])
     let store = Store(initialState: state) {
@@ -66,7 +87,7 @@ struct WorktreeTerminalManagerWakeTests {
       $0[ContentSessionKiller.self] = ContentSessionKiller(kill: { _, _ in })
     }
     manager.appStore = store
-    return Harness(manager: manager, store: store, worktree: worktree, tab: tab, requests: requests)
+    return Harness(manager: manager, store: store, worktree: worktree, tab: tab, requests: requests, killed: killed)
   }
 
   @Test(.dependencies) func wakeCreatesTheHostAndProvisionsTheTab() {
@@ -88,5 +109,99 @@ struct WorktreeTerminalManagerWakeTests {
     harness.manager.handleCommand(.wakeTabInBackground(harness.worktree, tabID: TabID()))
 
     #expect(harness.requests.value.isEmpty)
+  }
+
+  @Test(.dependencies) func runningSessionOfAnUnopenedWorktreeIsWatched() {
+    let harness = makeHarness()
+    let contentID = harness.tab.content.id.rawValue
+
+    harness.manager.applySessionReadings([contentID: .unavailable])
+    #expect(harness.manager.hostIfExists(for: harness.worktree.id) == nil)
+
+    harness.manager.applySessionReadings([contentID: .prompt])
+    let host = harness.manager.hostIfExists(for: harness.worktree.id)
+    #expect(host?.watchedDormantSurfaceIDsForTesting == [contentID])
+    #expect(host?.currentProjection().hasRunningCommand == false)
+    #expect(harness.requests.value.isEmpty, "watching must not start the terminal")
+  }
+
+  @Test(.dependencies) func archivedWorktreeGetsNoHost() {
+    let harness = makeHarness(isArchived: true)
+
+    harness.manager.applySessionReadings([harness.tab.content.id.rawValue: .prompt])
+
+    #expect(harness.manager.hostIfExists(for: harness.worktree.id) == nil)
+  }
+
+  @Test(.dependencies) func commandCountsAfterTwoPollsAndStopsAtThePrompt() {
+    let harness = makeHarness()
+    let contentID = harness.tab.content.id.rawValue
+    func poll(_ reading: TerminalSessionReading) -> Bool? {
+      harness.manager.applySessionReadings([contentID: reading])
+      return harness.manager.hostIfExists(for: harness.worktree.id)?.currentProjection().hasRunningCommand
+    }
+
+    #expect(poll(.command(group: 20)) == false)
+    #expect(poll(.command(group: 21)) == false, "two short commands are not one long command")
+    #expect(poll(.command(group: 21)) == true)
+    #expect(poll(.prompt) == false)
+  }
+
+  @Test(.dependencies, arguments: [TerminalSessionReading.command(group: 20), .prompt, .unavailable])
+  func vanishedWorktreeKeepsItsSessions(reading: TerminalSessionReading) {
+    let harness = makeHarness()
+    _ = harness.manager.host(for: harness.worktree)
+    harness.manager.applySessionReadings([harness.tab.content.id.rawValue: reading])
+
+    harness.manager.handleCommand(.prune(keeping: [], protectingRepositoryIDs: []))
+
+    #expect(harness.manager.hostIfExists(for: harness.worktree.id) != nil)
+    #expect(harness.store.withState { $0.terminals.layouts[id: harness.worktree.id] } != nil)
+  }
+
+  @Test(.dependencies) func returnedWorktreeGetsItsStateAgain() async {
+    let harness = makeHarness()
+    let contentID = harness.tab.content.id.rawValue
+    var events = harness.manager.eventStream().makeAsyncIterator()
+    harness.manager.handleCommand(.prune(keeping: [harness.worktree.id], protectingRepositoryIDs: []))
+    harness.manager.applySessionReadings([contentID: .command(group: 20)])
+    harness.manager.applySessionReadings([contentID: .command(group: 20)])
+
+    harness.manager.handleCommand(.prune(keeping: [], protectingRepositoryIDs: []))
+    harness.manager.handleCommand(.prune(keeping: [harness.worktree.id], protectingRepositoryIDs: []))
+    harness.manager.handleCommand(.setNotificationsEnabled(false))
+
+    var runningStates: [Bool] = []
+    while runningStates.count < 3, let event = await events.next() {
+      if case .worktreeProjectionChanged(_, let projection) = event {
+        runningStates.append(projection.hasRunningCommand)
+      }
+    }
+    #expect(runningStates == [false, true, true])
+  }
+
+  @Test(.dependencies) func removingTheRepositoryEndsItsSessions() async {
+    let harness = makeHarness()
+    let host = harness.manager.host(for: harness.worktree)
+
+    harness.manager.handleCommand(.endRepositorySessions([RepositoryID("/tmp/other")]))
+    #expect(harness.manager.hostIfExists(for: harness.worktree.id) != nil)
+
+    harness.manager.handleCommand(.endRepositorySessions([host.repositoryID]))
+    #expect(harness.manager.hostIfExists(for: harness.worktree.id) == nil)
+    var killed = harness.killed.makeAsyncIterator()
+    #expect(await killed.next() == ZmxSessionID.make(surfaceID: harness.tab.content.id.rawValue))
+  }
+
+  @Test(.dependencies) func archivingEndsAWorkingSession() async {
+    let harness = makeHarness(isArchived: true)
+    let contentID = harness.tab.content.id.rawValue
+    _ = harness.manager.host(for: harness.worktree)
+
+    harness.manager.handleCommand(.prune(keeping: [], protectingRepositoryIDs: []))
+
+    #expect(harness.manager.hostIfExists(for: harness.worktree.id) == nil)
+    var killed = harness.killed.makeAsyncIterator()
+    #expect(await killed.next() == ZmxSessionID.make(surfaceID: contentID))
   }
 }

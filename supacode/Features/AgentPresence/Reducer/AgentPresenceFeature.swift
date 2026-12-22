@@ -279,9 +279,10 @@ struct AgentPresenceFeature {
     return changed
   }
 
-  /// Auto-seed only on the OSC path (pid == nil), and only when the activity
-  /// would actually carry a badge: SSH attach can land on `busy` /
-  /// `awaiting_input` with no prior `session_start`, but an `idle` arriving
+  /// Auto-seed only when the activity would actually carry a badge: SSH attach,
+  /// or an agent that started while nothing read its session, can land on `busy` /
+  /// `awaiting_input` with no prior `session_start`. A local pid is tracked, so
+  /// the liveness sweep reaps a record seeded by a late event. An `idle` arriving
   /// after the `session_end` + `idle` composite shutdown emit must NOT
   /// re-create the record. A pid-less idle re-seed would be skipped by the
   /// liveness sweep and pinned until surface close. Hermes is the exception:
@@ -300,8 +301,8 @@ struct AgentPresenceFeature {
       state.records[key] = record
       return true
     }
-    guard event.pid == nil, activity != .idle else { return false }
-    state.records[key] = PresenceRecord(activity: activity, pids: [])
+    guard activity != .idle else { return false }
+    state.records[key] = PresenceRecord(activity: activity, pids: event.pid.map { [$0] } ?? [])
     rebuildPresence(forSurface: event.surfaceID, in: &state)
     return true
   }

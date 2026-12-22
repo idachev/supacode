@@ -16,6 +16,14 @@ final class WorktreeTerminalManager {
   @ObservationIgnored private let surfaceBindingActionPerformer: ((GhosttySurfaceView, String) -> Void)?
   private(set) var socketServer: AgentHookSocketServer?
   private var hosts: [Worktree.ID: WorktreeContentHost] = [:]
+  @ObservationIgnored private let sessionMonitor = TerminalSessionMonitor()
+  @ObservationIgnored private var lastSessionReadings: [UUID: TerminalSessionReading] = [:]
+  /// Reads one session by its zmx name; a test replaces it.
+  @ObservationIgnored var readSession: @Sendable (String) -> TerminalSessionReading = {
+    TerminalSessionProbe.read(sessionName: $0)
+  }
+  /// The worktrees of the last roster; nil before the first one.
+  @ObservationIgnored private var listedWorktreeIDs: Set<Worktree.ID>?
   /// Start grids of tabs being created right now (a remote `tab.new`), keyed by
   /// content; the content builder reads one on the synchronous first spawn.
   @ObservationIgnored private var startGrids: [ContentID: TerminalStartGrid] = [:]
@@ -292,6 +300,72 @@ final class WorktreeTerminalManager {
       didScan: { [weak self] in
         self?.presentAgentInputReminders()
       })
+  }
+
+  func startSessionMonitor() {
+    sessionMonitor.start(
+      sessions: { [weak self] in self?.zmxSocketsByContent() ?? [:] },
+      didRead: { [weak self] in self?.applySessionReadings($0) })
+  }
+
+  private func zmxSocketsByContent() -> [UUID: String] {
+    guard let layouts = appStore?.withState(\.terminals.layouts) else { return [:] }
+    let tabs = layouts.flatMap { $0.layout.panes.flatMap(\.tabs) }
+    var sockets: [UUID: String] = [:]
+    for tab in tabs {
+      guard case .terminal(let terminal) = tab.content.state, terminal.launch?.bypassZmx != true else { continue }
+      let id = tab.content.id.rawValue
+      sockets[id] = ZmxRemoteStream.socketPath(contentID: id)
+    }
+    return sockets
+  }
+
+  /// Gives every worktree with a running session its host, which starts the
+  /// watchers of its dormant contents: a session restored at launch reports its
+  /// agent only through them until the worktree is opened. Then records which
+  /// contents have a command holding the terminal.
+  func applySessionReadings(_ readings: [UUID: TerminalSessionReading]) {
+    let commandIDs = settledCommandIDs(in: readings)
+    lastSessionReadings = readings
+    let runningIDs = Set(readings.filter { $0.value != .unavailable }.keys)
+    for (worktree, contentIDs) in monitoredWorktrees(runningContentIDs: runningIDs) {
+      // An ssh worktree's local command is the connection itself, which always runs.
+      let commands = worktree.host == nil ? commandIDs.intersection(contentIDs) : []
+      let existing = hosts[worktree.id]
+      guard existing == nil || existing?.runningCommandIDs != commands else { continue }
+      let host = existing ?? host(for: worktree)
+      host.runningCommandIDs = commands
+      emitProjection(for: worktree.id)
+    }
+  }
+
+  /// Contents where the same command held the terminal in this poll and the last
+  /// one; with one poll, every `ls` would move its row.
+  private func settledCommandIDs(in readings: [UUID: TerminalSessionReading]) -> Set<UUID> {
+    Set(
+      readings.filter { id, reading in
+        guard case .command = reading else { return false }
+        return lastSessionReadings[id] == reading
+      }.keys)
+  }
+
+  /// The worktrees that have a host or a running session, without the archived
+  /// ones: `prune` ends the sessions of an archived worktree that has a host.
+  private func monitoredWorktrees(
+    runningContentIDs: Set<UUID>
+  ) -> [(worktree: Worktree, contentIDs: Set<UUID>)] {
+    guard let appStore else { return [] }
+    return appStore.withState { state in
+      let archivedIDs = state.repositories.archivedWorktreeIDSet
+      return state.terminals.layouts.compactMap { layout in
+        let contentIDs = Set(layout.layout.allContentIDs.map(\.rawValue))
+        guard hosts[layout.id] != nil || !contentIDs.isDisjoint(with: runningContentIDs),
+          !archivedIDs.contains(layout.id),
+          let worktree = state.repositories.worktree(for: layout.id)
+        else { return nil }
+        return (worktree, contentIDs)
+      }
+    }
   }
 
   private func agentInputReminderSnapshot() -> AgentInputReminderMonitor.Snapshot? {
@@ -599,7 +673,7 @@ final class WorktreeTerminalManager {
       .runBlockingScript, .closeFocusedTab, .closeFocusedSurface, .performBindingAction,
       .performBindingActionOnSurface, .selectTab, .selectTabAtIndex, .selectRelativeTab, .focusSurface, .splitSurface,
       .destroyTab, .destroySurface, .renameTab, .setImagePasteAgents, .updateAgentSession, .prune,
-      .removeWorktreeLayout,
+      .endRepositorySessions, .removeWorktreeLayout,
       .setNotificationsEnabled, .enforceNotificationRetentionLimit, .setSelectedWorktreeID, .beginTabRename,
       .setTerminalHibernationEnabled, .setTerminalLayoutMode, .toggleWindowModeForFocusedPane,
       .splitFocusedPane, .focusSplit, .toggleSplitZoom, .equalizeSplits,
@@ -645,7 +719,8 @@ final class WorktreeTerminalManager {
     case .createTab, .createTabWithInput, .openFileWithScript, .ensureInitialTab, .stopRunScript, .stopScript,
       .runBlockingScript, .closeFocusedTab, .closeFocusedSurface, .startSearch, .searchSelection,
       .navigateSearchNext, .navigateSearchPrevious, .selectTab, .selectTabAtIndex, .selectRelativeTab,
-      .focusSurface, .splitSurface, .destroyTab, .destroySurface, .renameTab, .prune, .removeWorktreeLayout,
+      .focusSurface, .splitSurface, .destroyTab, .destroySurface, .renameTab, .prune, .endRepositorySessions,
+      .removeWorktreeLayout,
       .setNotificationsEnabled, .enforceNotificationRetentionLimit, .setSelectedWorktreeID, .beginTabRename,
       .setTerminalHibernationEnabled, .setTerminalLayoutMode, .toggleWindowModeForFocusedPane, .updateAgentSession,
       .wakeTabInBackground:
@@ -685,6 +760,8 @@ final class WorktreeTerminalManager {
     switch command {
     case .prune(let ids, let protectedRepositoryIDs):
       prune(keeping: ids, protectingRepositoryIDs: protectedRepositoryIDs)
+    case .endRepositorySessions(let repositoryIDs):
+      endSessions { _, host in repositoryIDs.contains(host.repositoryID) }
     case .removeWorktreeLayout(let worktreeID, let remoteHost):
       removeWorktreeLayout(for: worktreeID, remoteHost: remoteHost)
     case .setNotificationsEnabled(let enabled):
@@ -1687,17 +1764,27 @@ final class WorktreeTerminalManager {
       clearingTombstones: surfaceIDs.map { ContentID(rawValue: $0) })
   }
 
+  /// Ends the sessions of archived worktrees. A worktree that is merely missing
+  /// from the list (a `git worktree remove` elsewhere, an edited ssh address, a
+  /// listing that missed it) keeps its sessions: an agent may work in them, and
+  /// only an explicit action of the user may end that.
   func prune(
     keeping worktreeIDs: Set<Worktree.ID>,
     protectingRepositoryIDs protectedRepositoryIDs: Set<Repository.ID> = []
   ) {
-    let shouldKeep: (Worktree.ID, WorktreeContentHost) -> Bool = { id, host in
-      worktreeIDs.contains(id) || protectedRepositoryIDs.contains(host.repositoryID)
+    let returnedIDs = worktreeIDs.subtracting(listedWorktreeIDs ?? worktreeIDs)
+    listedWorktreeIDs = worktreeIDs
+    // A row that came back starts empty, while its host kept its state.
+    for id in returnedIDs { forceEmitProjection(for: id) }
+    let archivedIDs = appStore?.withState(\.repositories.archivedWorktreeIDSet) ?? []
+    endSessions { id, host in
+      archivedIDs.contains(id) && !worktreeIDs.contains(id) && !protectedRepositoryIDs.contains(host.repositoryID)
     }
-    var removed: [(Worktree.ID, WorktreeContentHost)] = []
-    for (id, host) in hosts where !shouldKeep(id, host) {
-      removed.append((id, host))
-    }
+  }
+
+  /// Tears down the matching hosts with their layouts and zmx sessions.
+  private func endSessions(where shouldEnd: (Worktree.ID, WorktreeContentHost) -> Bool) {
+    let removed = hosts.filter { shouldEnd($0.key, $0.value) }.map { ($0.key, $0.value) }
     let prunedSurfaceIDs = Set(removed.flatMap { _, host in host.allSurfaceIDs })
     let prunedSessionIDs = removed.flatMap { _, host in
       host.allSurfaceIDs.map { ZmxSessionID.make(surfaceID: $0) }
@@ -1730,7 +1817,7 @@ final class WorktreeTerminalManager {
     if !removed.isEmpty {
       terminalLogger.info("Pruned \(removed.count) terminal host(s)")
     }
-    hosts = hosts.filter { shouldKeep($0.key, $0.value) }
+    for (id, _) in removed { hosts.removeValue(forKey: id) }
     cancelPendingIdleHooks(forSurfaceIDs: prunedSurfaceIDs)
     for (id, _) in removed { invalidateCaches(forPrunedWorktree: id) }
     emitNotificationIndicatorCountIfNeeded()
@@ -2123,10 +2210,17 @@ final class WorktreeTerminalManager {
     let knownSessionIDs = Set(knownSurfaceIDs.map(ZmxSessionID.make(surfaceID:)))
     // Only reap orphans we positively know have zero attached clients; spare
     // clients>0 (in use) and clients==nil (unknown count).
-    let orphans = liveSessions.filter { entry in
+    let candidates = liveSessions.filter { entry in
       !knownSessionIDs.contains(entry.name) && entry.clients == 0
     }
     .map(\.name)
+    // A crash before the layout was saved leaves a working agent without a record.
+    let read = readSession
+    let orphans = await Task.detached {
+      candidates.filter { name in
+        if case .command = read(name) { false } else { true }
+      }
+    }.value
     guard !orphans.isEmpty else { return }
     terminalLogger.info("Reaping \(orphans.count) orphan zmx session(s)")
     analyticsClient.capture(
@@ -2497,7 +2591,10 @@ final class WorktreeTerminalManager {
   }
 
   private func emitNotificationIndicatorCountIfNeeded() {
-    let count = hosts.values.reduce(0) { $0 + $1.totalUnseenNotificationCount }
+    // The menu cannot show the notifications of a worktree that has no row.
+    let count = hosts.reduce(0) { total, entry in
+      listedWorktreeIDs?.contains(entry.key) == false ? total : total + entry.value.totalUnseenNotificationCount
+    }
     if count != lastNotificationIndicatorCount {
       lastNotificationIndicatorCount = count
       emit(.notificationIndicatorChanged(count: count))

@@ -1795,6 +1795,13 @@ struct AppFeature {
           return false
         }
 
+      // These two removals change the roster themselves and never send `.repositoriesRemoved`.
+      case .repositories(.removeRemoteRepository(let repositoryID)),
+        .repositories(.removeFailedRepository(let repositoryID)):
+        return .run { _ in
+          await terminalClient.send(.endRepositorySessions([repositoryID]))
+        }
+
       case .repositories(.repositoriesRemoved(let repositoryIDs, _)):
         // Removing a repo tears its worktrees' rows down (the row resets to `.idle`
         // this tick, reconcile drops it next), after which an archive-script
@@ -1807,14 +1814,18 @@ struct AppFeature {
             .filter { removed.contains($0.id) }
             .flatMap(\.worktrees.ids)
         )
-        guard !removedWorktreeIDs.isEmpty else { return .none }
-        return resolveCommandAcks(
+        let endSessions: Effect<Action> = .run { _ in
+          await terminalClient.send(.endRepositorySessions(removed))
+        }
+        guard !removedWorktreeIDs.isEmpty else { return endSessions }
+        let resolveAcks = resolveCommandAcks(
           ok: false, error: "The worktree could not be found. It may have already been removed.",
           state: &state
         ) { match in
           if case .worktreeArchived(let worktreeID) = match { return removedWorktreeIDs.contains(worktreeID) }
           return false
         }
+        return .merge(endSessions, resolveAcks)
 
       case .repositories(.repositoryRemovalCompleted(let repoID, let outcome, _)):
         // Resolve a folder-delete ack once removal concludes (the single action

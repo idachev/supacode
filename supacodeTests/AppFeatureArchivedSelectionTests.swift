@@ -127,6 +127,37 @@ struct AppFeatureArchivedSelectionTests {
     )
   }
 
+  @Test(
+    .dependencies,
+    arguments: [
+      RepositoriesFeature.Action.repositoriesRemoved([RepositoryID("/tmp/gone")], selectionWasRemoved: false),
+      .removeRemoteRepository(RepositoryID("/tmp/gone")),
+      .removeFailedRepository(RepositoryID("/tmp/gone")),
+    ])
+  func removingARepositoryEndsItsTerminalSessions(removal: RepositoriesFeature.Action) async {
+    let sentCommands = LockIsolated<[TerminalClient.Command]>([])
+    let store = TestStore(
+      initialState: AppFeature.State(repositories: RepositoriesFeature.State(), settings: SettingsFeature.State())
+    ) {
+      AppFeature()
+    } withDependencies: {
+      $0.terminalClient.send = { command in
+        sentCommands.withValue { $0.append(command) }
+      }
+      $0.worktreeInfoWatcher.send = { _ in }
+      $0.repositoryPersistence.loadRoots = { [] }
+      $0.repositoryPersistence.saveRoots = { _ in }
+      $0.repositoryPersistence.pruneRepositoryConfigs = { _ in }
+    }
+    store.exhaustivity = .off
+
+    await store.send(.repositories(removal))
+    await store.skipReceivedActions()
+    await store.finish()
+
+    #expect(sentCommands.value.contains(.endRepositorySessions([RepositoryID("/tmp/gone")])))
+  }
+
   @Test(.dependencies) func repositoriesChangedProtectsFailedRepositoriesDuringTerminalPrune() async {
     var repositoriesState = RepositoriesFeature.State()
     let failedRepositoryID = RepositoryID("/tmp/repo")

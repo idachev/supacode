@@ -77,7 +77,15 @@ Upstream shows the global **Pinned** section first and keeps a pinned row in **P
 while an agent or script runs in it. The fork shows **Active** first, and **Active** claims its
 rows before **Pinned**:
 
-- A pinned worktree that starts an agent or a script moves into **Active**. It goes back to
+- A command that holds a local terminal (anything that has not returned to the shell prompt, a dev
+  server included) also puts the worktree in **Active**. `TerminalSessionMonitor` reads this from the
+  process table every 2 s, for sessions not opened since launch too; the same command must be there in
+  two polls, so a short one moves nothing. In ssh worktrees only agents and scripts count.
+- Supacode ends terminal sessions only after an explicit action: archive, delete or Remove Repository. A
+  worktree that merely disappears from the list (a `git worktree remove` elsewhere, an edited ssh address)
+  keeps them, because an agent may work there; upstream's `prune` ends them. The orphan reaper at
+  launch spares a session in which a command runs. Keep this on a merge.
+- A pinned worktree that starts an agent, a script or a command moves into **Active**. It goes back to
   **Pinned** when it no longer classifies as active (`SidebarActiveClassification`).
 - With **Group Active Rows** off, the row stays in **Pinned**.
 - Hotkey slots and the menu bar list follow the same order: Active, then Pinned.

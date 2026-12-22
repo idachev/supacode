@@ -79,6 +79,8 @@ final class WorktreeContentHost {
   /// and its dormant subset as of the last sweep.
   @ObservationIgnored private var lastSweptContentIDs: Set<UUID> = []
   @ObservationIgnored private var lastDormantContentIDs: Set<UUID> = []
+  /// Contents where a command holds the terminal, as of the last session poll.
+  @ObservationIgnored var runningCommandIDs: Set<UUID> = []
   @ObservationIgnored var hibernationAgentsBySurface: (() -> [UUID: [TerminalLayoutSnapshot.SurfaceAgentRecord]])?
 
   /// Tabs running (or having run) a blocking script; every mutation schedules
@@ -595,7 +597,8 @@ final class WorktreeContentHost {
       notifications: IdentifiedArray(uniqueElements: notifications),
       unseenSurfaces: unseenSurfacesProjection(),
       runningScripts: runningScriptsProjection(),
-      allTabsDormant: allTabsDormant
+      allTabsDormant: allTabsDormant,
+      hasRunningCommand: !runningCommandIDs.isDisjoint(with: allSurfaceIDs)
     )
   }
 

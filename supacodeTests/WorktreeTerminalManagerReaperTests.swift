@@ -47,6 +47,25 @@ struct WorktreeTerminalManagerReaperTests {
     #expect(killed.value == [session(for: idle)])
   }
 
+  @Test func reapSparesAnOrphanWithAWorkingCommand() async {
+    let working = UUID()
+    let idle = UUID()
+    let killed = LockIsolated<[String]>([])
+    let manager = makeManager(
+      listing: [
+        .init(name: session(for: working), clients: 0),
+        .init(name: session(for: idle), clients: 0),
+      ],
+      killed: killed
+    )
+    let workingSession = session(for: working)
+    manager.readSession = { $0 == workingSession ? .command(group: 20) : .prompt }
+
+    await manager.reapOrphanSessions(knownSurfaceIDs: [])
+
+    #expect(killed.value == [session(for: idle)])
+  }
+
   @Test func reapSkipsErrAndUnreachableSessions() async {
     let unreachable = UUID()
     let killed = LockIsolated<[String]>([])

@@ -125,6 +125,8 @@ struct SidebarItemFeature {
     var hasUnseenNotifications: Bool = false
     /// True when every tab in the worktree is hibernated. Drives the sleep marker.
     var allTabsDormant: Bool = false
+    /// True when a command holds one of the terminals and has not returned to the prompt.
+    var hasRunningCommand: Bool = false
     /// True when an agent session in this worktree waits for a resume after a
     /// restart. Set by `AppFeature` only on a flip. Drives the pending resume marker.
     var hasPendingAgentResume: Bool = false
@@ -221,6 +223,9 @@ struct SidebarItemFeature {
         }
         if state.allTabsDormant != projection.allTabsDormant {
           state.allTabsDormant = projection.allTabsDormant
+        }
+        if state.hasRunningCommand != projection.hasRunningCommand {
+          state.hasRunningCommand = projection.hasRunningCommand
         }
         if state.notifications != projection.notifications { state.notifications = projection.notifications }
         if state.unseenSurfaces != projection.unseenSurfaces {
@@ -341,6 +346,8 @@ nonisolated struct WorktreeRowProjection: Equatable, Sendable {
   var runningScripts: IdentifiedArrayOf<SidebarItemFeature.State.RunningScript> = []
   /// True when every tab in the worktree is hibernated. Drives the sidebar sleep marker.
   var allTabsDormant: Bool = false
+  /// True when a command holds one of the terminals and has not returned to the prompt.
+  var hasRunningCommand: Bool = false
 }
 
 /// A surface with outstanding unread notifications. `count` counts unread

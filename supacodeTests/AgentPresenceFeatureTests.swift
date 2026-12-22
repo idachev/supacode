@@ -373,14 +373,26 @@ struct AgentPresenceFeatureTests {
     #expect(harness.state.records[claudeKey]?.activity == .busy)
   }
 
-  @Test func pidBearingActivityWithoutPresenceDoesNotSeed() {
-    // Auto-seed is pid-less-only. A pid-bearing awaiting_input / idle
-    // with no session_start must still be dropped, like busyWithoutPresenceIsDropped.
+  @Test func pidBearingActivityWithoutPresenceSeedsATrackedRecord() {
+    // The agent started while nothing read its session, so `session_start` is lost.
     var harness = Harness()
     let surfaceID = UUID()
 
     harness.send(.hookEventReceived(makeEvent(.awaitingInput, agent: .claude, surfaceID: surfaceID, pid: getpid())))
-    harness.send(.hookEventReceived(makeEvent(.idle, agent: .codex, surfaceID: surfaceID, pid: getpid())))
+
+    let key = AgentPresenceFeature.PresenceKey(agent: .claude, surfaceID: surfaceID)
+    #expect(harness.state.records[key] == .init(activity: .awaitingInput, pids: [getpid()]))
+    #expect(harness.state.agents(forSurface: surfaceID, badgesEnabled: true) == [.claude])
+  }
+
+  @Test func pidBearingIdleWithoutPresenceDoesNotSeed() {
+    // `session_end` is followed by an `idle`, which must not bring the badge back.
+    var harness = Harness()
+    let surfaceID = UUID()
+
+    harness.send(.hookEventReceived(makeEvent(.sessionStart, agent: .claude, surfaceID: surfaceID, pid: getpid())))
+    harness.send(.hookEventReceived(makeEvent(.sessionEnd, agent: .claude, surfaceID: surfaceID, pid: getpid())))
+    harness.send(.hookEventReceived(makeEvent(.idle, agent: .claude, surfaceID: surfaceID, pid: getpid())))
 
     #expect(harness.state.agents(forSurface: surfaceID, badgesEnabled: true).isEmpty)
   }
@@ -639,17 +651,14 @@ struct AgentPresenceFeatureTests {
 
   // MARK: - Atomic activity.
 
-  @Test func busyWithoutPresenceIsDropped() {
-    // A bridge that emits busy events without a matching session_start
-    // (or after session_end) must not auto-create a record: pid tracking
-    // would have nothing to liveness-check.
+  @Test func busyWithoutPresenceShowsTheAgentWorking() {
     var harness = Harness()
     let surfaceID = UUID()
 
     harness.send(.hookEventReceived(makeEvent(.busy, agent: .claude, surfaceID: surfaceID, pid: getpid())))
 
-    #expect(harness.state.agents(forSurface: surfaceID, badgesEnabled: true).isEmpty)
-    #expect(harness.state.hasActivity(in: [surfaceID]) == false)
+    #expect(harness.state.agents(forSurface: surfaceID, badgesEnabled: true) == [.claude])
+    #expect(harness.state.hasActivity(in: [surfaceID]))
   }
 
   @Test func busyAfterSessionStartFlipsActivityToBusy() {

@@ -20,7 +20,8 @@ This repository is a fork. `docs/fork.md` lists every place where it differs fro
 purpose, with what to keep on an upstream merge. Read it before you change these files.
 
 Settled sidebar decision (2026-10-22): **Active** is above **Pinned**, and a pinned row with an
-agent or a script moves into Active. Rows inside Active stay alphabetical (upstream #678).
+agent or a script moves into Active. Since 2026-12-22 any command that holds a local terminal counts
+too. Rows inside Active stay alphabetical (upstream #678).
 A newest-activity order was built and reverted (`02e78b0c`): the owner did not want rows to jump
 on every agent or notification event. Do not bring back a recency order in Active.
 

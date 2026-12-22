@@ -92,6 +92,13 @@ struct SidebarActiveClassificationTests {
     #expect(classification == .running)
   }
 
+  @Test func runningCommandClassifiesRowAsRunning() {
+    var state = makeState(name: "server")
+    state.hasRunningCommand = true
+
+    #expect(SidebarActiveClassification.classify(state) == .running)
+  }
+
   @Test func idleRowDoesNotClassify() {
     let classification = SidebarActiveClassification.classify(
       hasUnread: false, hasAwaiting: false, hasAgent: false, hasRunning: false

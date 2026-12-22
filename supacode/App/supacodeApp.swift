@@ -104,6 +104,7 @@ final class SupacodeAppDelegate: NSObject, NSApplicationDelegate {
     NSApplication.shared.applyActivationPolicy(for: appStore.state.settings.appVisibility)
     appStore.send(.appLaunched)
     terminalManager?.startAgentInputReminders()
+    terminalManager?.startSessionMonitor()
   }
 
   // Menu key equivalents are characters. Outside the terminal, a Cyrillic event
