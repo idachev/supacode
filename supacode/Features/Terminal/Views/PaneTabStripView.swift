@@ -896,7 +896,7 @@ struct PaneTabStripAccessories: View {
           action: toggleZoom
         )
       }
-      PaneSpeechButton(contentID: pane.selectedTab?.content.id, runtime: runtime)
+      PaneSpeechButton(contentID: pane.selectedTab?.content.id, runtime: runtime, epoch: store.renderEpoch)
       PaneTabStripNewTabControl(
         canSplit: !isWindowed && selectedLiveContentID != nil,
         canZoom: canZoom,
@@ -948,11 +948,15 @@ struct PaneTabStripAccessories: View {
 }
 
 /// The reading of the pane's shown terminal. Its own view, so the strip does not observe the chrome.
-private struct PaneSpeechButton: View {
+struct PaneSpeechButton: View {
   let contentID: ContentID?
   let runtime: ContentRuntime
+  /// The runtime is not observable; the reducer bumps this on wake, so the
+  /// button finds a terminal that woke after the strip was drawn.
+  let epoch: UInt64
 
   var body: some View {
+    let _ = epoch
     if let contentID, let chrome = runtime.content(for: contentID)?.chrome as? TerminalTabChrome,
       chrome.canSpeak || chrome.speech != .idle
     {
