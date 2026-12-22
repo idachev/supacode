@@ -24,6 +24,7 @@ struct ReadAloudSettingsSection: View {
         .help("How fast messages are read, also on the phone and in the web app")
         Text(store.speechSpeed, format: .number.precision(.fractionLength(2)))
           .monospacedDigit()
+          .fixedSize()
       } label: {
         Text("Reading speed")
         Text("1.00 is the voice's own pace. A change counts from the next message you start.")
