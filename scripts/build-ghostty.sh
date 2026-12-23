@@ -92,9 +92,23 @@ ghostty_patch_files() {
   git -C "${ghostty_dir}" apply --numstat "$1" 2>/dev/null | awk '{ print $3 }'
 }
 
+# Append the local state of one patched file, as a diff, to a backup file.
+# Fails when it could not be written.
+save_ghostty_file() {
+  local file="$1" backup="$2" status=0
+  if git -C "${ghostty_dir}" cat-file -e "HEAD:${file}" 2>/dev/null; then
+    git -C "${ghostty_dir}" diff --no-ext-diff --no-color HEAD -- "${file}" >> "${backup}"
+  elif [ -e "${ghostty_dir}/${file}" ]; then
+    # --no-index exits with 1 when the files differ, which they always do here.
+    git -C "${ghostty_dir}" diff --no-ext-diff --no-color --no-index -- /dev/null "${file}" >> "${backup}" || status=$?
+    [ "${status}" -eq 1 ]
+  fi
+}
+
 # Reset every file the patches touch back to the pinned SHA, and remove the files
 # they add. All patches at once, because several of them touch the same file.
-# What is thrown away can hold a local edit, so it is saved first.
+# What is thrown away can hold a local edit, so it is saved first; without that
+# backup the file stays as it is and this fails.
 # Reads the file list line by line (bash 3.2 compatible) so a path with spaces
 # stays intact.
 reset_ghostty_patch_files() {
@@ -105,11 +119,13 @@ reset_ghostty_patch_files() {
     [ -e "${patch}" ] || continue
     while IFS= read -r f; do
       [ -n "${f}" ] || continue
+      if ! save_ghostty_file "${f}" "${discarded}"; then
+        echo "error: could not save ${f} to ${discarded}, leaving it as it is." >&2
+        return 1
+      fi
       if git -C "${ghostty_dir}" cat-file -e "HEAD:${f}" 2>/dev/null; then
-        git -C "${ghostty_dir}" diff --no-ext-diff --no-color HEAD -- "${f}" >> "${discarded}" || true
         git -C "${ghostty_dir}" checkout -- "${f}" 2>/dev/null || true
-      elif [ -e "${ghostty_dir}/${f}" ]; then
-        git -C "${ghostty_dir}" diff --no-ext-diff --no-color --no-index -- /dev/null "${f}" >> "${discarded}" || true
+      else
         rm -f "${ghostty_dir}/${f}"
       fi
     done < <(ghostty_patch_files "${patch}")
@@ -142,7 +158,7 @@ apply_ghostty_patches() {
   # Most likely a prior build was killed (SIGKILL / power loss) and left the tree
   # patched, wholly or in part. Start again from the pinned files before blaming
   # an upstream bump.
-  reset_ghostty_patch_files
+  reset_ghostty_patch_files || exit 1
   try_apply_ghostty_patches && return 0
   echo "error: ${failed_ghostty_patch} does not apply cleanly to ${ghostty_submodule_path}." >&2
   echo "       The submodule may have been bumped (refresh the patch), or a" >&2
@@ -162,7 +178,7 @@ revert_ghostty_patches() {
   done
   for patch in ${patches[@]+"${patches[@]}"}; do
     if ! git -C "${ghostty_dir}" apply --reverse "${patch}" 2>/dev/null; then
-      reset_ghostty_patch_files
+      reset_ghostty_patch_files || true
       return 0
     fi
   done

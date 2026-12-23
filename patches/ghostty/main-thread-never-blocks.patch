@@ -14,7 +14,7 @@ index b484484a5..dc89285fa 100644
  /// never goes true again. This can be used by surfaces to determine
  /// if they are the first surface.
 diff --git a/src/Surface.zig b/src/Surface.zig
-index 75d4c7b0f..4acb34ede 100644
+index 75d4c7b0f..5a3196c9c 100644
 --- a/src/Surface.zig
 +++ b/src/Surface.zig
 @@ -17,6 +17,7 @@ pub const Message = apprt.surface.Message;
@@ -36,7 +36,20 @@ index 75d4c7b0f..4acb34ede 100644
  /// Terminal inspector
  inspector: ?*inspectorpkg.Inspector = null,
  
-@@ -800,21 +805,13 @@ pub fn init(
+@@ -211,7 +216,12 @@ const Search = struct {
+     state: terminal.search.Thread,
+     thread: std.Thread,
+ 
++    /// Set before the main thread waits for the search thread.
++    stopping: std.atomic.Value(bool) = .init(false),
++
+     pub fn deinit(self: *Search) void {
++        self.stopping.store(true, .release);
++
+         // Notify the thread to stop
+         self.state.stop.notify() catch |err| log.err(
+             "error notifying search thread to stop, may stall err={}",
+@@ -800,21 +810,13 @@ pub fn init(
  }
  
  pub fn deinit(self: *Surface) void {
@@ -65,7 +78,7 @@ index 75d4c7b0f..4acb34ede 100644
      }
  
      // We need to deinit AFTER everything is stopped, since there are
-@@ -846,6 +843,52 @@ pub fn deinit(self: *Surface) void {
+@@ -846,6 +848,53 @@ pub fn deinit(self: *Surface) void {
      log.info("surface closed id={x}", .{self.id});
  }
  
@@ -82,6 +95,7 @@ index 75d4c7b0f..4acb34ede 100644
 +    // Ask every thread, even after one did not end.
 +    var ended = true;
 +    if (self.search) |*s| {
++        s.stopping.store(true, .release);
 +        if (stopThread(&s.state, s.thread, "search", deadline))
 +            s.state.deinit()
 +        else
@@ -118,7 +132,7 @@ index 75d4c7b0f..4acb34ede 100644
  /// Close this surface. This will trigger the runtime to start the
  /// close process, which should ultimately deinitialize this surface.
  pub fn close(self: *Surface) void {
-@@ -919,7 +962,7 @@ pub fn activateInspector(self: *Surface) !void {
+@@ -919,7 +968,7 @@ pub fn activateInspector(self: *Surface) !void {
      }
  
      // Notify our components we have an inspector active
@@ -127,7 +141,7 @@ index 75d4c7b0f..4acb34ede 100644
      self.queueIo(.{ .inspector = true }, .unlocked);
  }
  
-@@ -927,10 +970,9 @@ pub fn activateInspector(self: *Surface) !void {
+@@ -927,10 +976,9 @@ pub fn activateInspector(self: *Surface) !void {
  /// the renderer exports. See `renderer.Health` and the renderer's
  /// `presentation_health` state for the semantics.
  pub fn reportPresentationHealth(self: *Surface, health: rendererpkg.Health) void {
@@ -139,7 +153,7 @@ index 75d4c7b0f..4acb34ede 100644
      );
      self.renderer_thread.wakeup.notify() catch |err|
          log.warn("failed to wake up renderer err={}", .{err});
-@@ -949,7 +991,7 @@ pub fn deactivateInspector(self: *Surface) void {
+@@ -949,7 +997,7 @@ pub fn deactivateInspector(self: *Surface) void {
      }
  
      // Notify our components we have deactivated inspector
@@ -148,7 +162,23 @@ index 75d4c7b0f..4acb34ede 100644
      self.queueIo(.{ .inspector = false }, .unlocked);
  
      // Deinit the inspector
-@@ -1485,13 +1527,12 @@ fn searchCallback_(
+@@ -1470,6 +1518,15 @@ fn searchCallback(event: terminal.search.Thread.Event, ud: ?*anyopaque) void {
+     };
+ }
+ 
++/// Send a search result to the main thread, from the search thread. Gives up
++/// once the main thread waits for this thread: it then empties no mailbox.
++fn pushSearchResult(self: *Surface, msg: Message) void {
++    const retry: App.Mailbox.Queue.Timeout = .{ .ns = 50 * std.time.ns_per_ms };
++    while (self.surfaceMailbox().push(msg, retry) == 0) {
++        if (self.search.?.stopping.load(.acquire)) return;
++    }
++}
++
+ fn searchCallback_(
+     self: *Surface,
+     event: terminal.search.Thread.Event,
+@@ -1485,13 +1542,12 @@ fn searchCallback_(
              const matches = try alloc.dupe(terminal.highlight.Flattened, matches_unowned);
              for (matches) |*m| m.* = try m.clone(alloc);
  
@@ -163,7 +193,7 @@ index 75d4c7b0f..4acb34ede 100644
              );
              try self.renderer_thread.wakeup.notify();
          },
-@@ -1504,13 +1545,12 @@ fn searchCallback_(
+@@ -1504,71 +1560,52 @@ fn searchCallback_(
                  const alloc = arena.allocator();
                  const match = try sel.highlight.clone(alloc);
  
@@ -178,8 +208,11 @@ index 75d4c7b0f..4acb34ede 100644
                  );
  
                  // Send the selected index to the surface mailbox
-@@ -1520,10 +1560,9 @@ fn searchCallback_(
-                 );
+-                _ = self.surfaceMailbox().push(
+-                    .{ .search_selected = sel.idx },
+-                    .forever,
+-                );
++                self.pushSearchResult(.{ .search_selected = sel.idx });
              } else {
                  // Reset our selected match
 -                _ = self.renderer_thread.mailbox.push(
@@ -190,7 +223,23 @@ index 75d4c7b0f..4acb34ede 100644
                  );
  
                  // Reset the selected index
-@@ -1545,18 +1584,16 @@ fn searchCallback_(
+-                _ = self.surfaceMailbox().push(
+-                    .{ .search_selected = null },
+-                    .forever,
+-                );
++                self.pushSearchResult(.{ .search_selected = null });
+             }
+ 
+             try self.renderer_thread.wakeup.notify();
+         },
+ 
+         .total_matches => |total| {
+-            _ = self.surfaceMailbox().push(
+-                .{ .search_total = total },
+-                .forever,
+-            );
++            self.pushSearchResult(.{ .search_total = total });
+         },
  
          // When we quit, tell our renderer to reset any search state.
          .quit => {
@@ -211,6 +260,20 @@ index 75d4c7b0f..4acb34ede 100644
              );
              try self.renderer_thread.wakeup.notify();
  
+             // Reset search totals in the surface
+-            _ = self.surfaceMailbox().push(
+-                .{ .search_total = null },
+-                .forever,
+-            );
+-            _ = self.surfaceMailbox().push(
+-                .{ .search_selected = null },
+-                .forever,
+-            );
++            self.pushSearchResult(.{ .search_total = null });
++            self.pushSearchResult(.{ .search_selected = null });
+         },
+ 
+         // Unhandled, so far.
 @@ -1853,7 +1890,7 @@ pub fn updateConfig(
      termio_config_ptr.* = try termio.Termio.DerivedConfig.init(self.alloc, config);
      errdefer termio_config_ptr.deinit();
@@ -273,7 +336,36 @@ index 75d4c7b0f..4acb34ede 100644
  
      if (!focused) unfocused: {
          // If we lost focus and we have a keypress, then we want to send a key
-@@ -5721,7 +5757,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5100,26 +5136,24 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+                 break :search;
+             }
+ 
+-            _ = s.state.mailbox.push(
++            s.state.mailbox.send(
+                 global.io(),
+                 .{ .change_needle = try .init(
+                     self.alloc,
+                     text,
+                 ) },
+-                .forever,
+             );
+             s.state.wakeup.notify() catch {};
+         },
+ 
+         .navigate_search => |nav| {
+             const s: *Search = if (self.search) |*s| s else return false;
+-            _ = s.state.mailbox.push(
++            s.state.mailbox.send(
+                 global.io(),
+                 .{ .select = switch (nav) {
+                     .next => .next,
+                     .previous => .prev,
+                 } },
+-                .forever,
+             );
+             s.state.wakeup.notify() catch {};
+         },
+@@ -5721,7 +5755,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
              .main => @panic("crash binding action, crashing intentionally"),
  
              .render => {
@@ -282,7 +374,7 @@ index 75d4c7b0f..4acb34ede 100644
                  self.queueRender() catch |err| {
                      // Not a big deal if this fails.
                      log.warn("failed to notify renderer of crash message err={}", .{err});
-@@ -6297,12 +6333,11 @@ fn completeClipboardPaste(
+@@ -6297,12 +6331,11 @@ fn completeClipboardPaste(
          self.alloc.free(v);
      };
  
@@ -300,7 +392,7 @@ index 75d4c7b0f..4acb34ede 100644
  }
  
  /// Send a Kitty clipboard-protocol paste event when mode 5522 is enabled.
-@@ -6699,3 +6734,47 @@ test "promptClickRelativeRow" {
+@@ -6699,3 +6732,65 @@ test "promptClickRelativeRow" {
          try testing.expectEqual(case.expected, promptClickRelativeRow(&pages, prompt, click));
      }
  }
@@ -348,6 +440,24 @@ index 75d4c7b0f..4acb34ede 100644
 +    try testing.expect(surface.abandoned);
 +    try testing.expectEqual(1, app.abandoned_surfaces);
 +}
++
++test "a search result is given up when the main thread ends the search" {
++    const testing = std.testing;
++
++    var app: App = undefined;
++    app.mailbox = .{};
++    var rt_app: apprt.runtime.App = undefined;
++    const surface = try testing.allocator.create(Surface);
++    defer testing.allocator.destroy(surface);
++    surface.app = &app;
++    surface.rt_app = &rt_app;
++    surface.search = .{ .state = undefined, .thread = undefined };
++
++    // Nobody empties the app mailbox while the main thread waits.
++    while (app.mailbox.push(testing.io, .quit, .instant) > 0) {}
++    surface.search.?.stopping.store(true, .release);
++    surface.pushSearchResult(.{ .search_total = 1 });
++}
 diff --git a/src/apprt/embedded.zig b/src/apprt/embedded.zig
 index fb47c66f6..822e81e15 100644
 --- a/src/apprt/embedded.zig
@@ -391,6 +501,20 @@ index fb47c66f6..822e81e15 100644
              );
              surface.renderer_thread.wakeup.notify() catch {};
          }
+diff --git a/src/apprt/none.zig b/src/apprt/none.zig
+index 0483d824c..eae980370 100644
+--- a/src/apprt/none.zig
++++ b/src/apprt/none.zig
+@@ -6,6 +6,9 @@ const apprt = @import("../apprt.zig");
+ pub const resourcesDir = internal_os.resourcesDir;
+ 
+ pub const App = struct {
++    /// There is no app loop to wake up.
++    pub fn wakeup(_: *const App) void {}
++
+     /// Always return false as there is no apprt to communicate with.
+     pub fn performIpc(
+         _: Allocator,
 diff --git a/src/datastruct/main.zig b/src/datastruct/main.zig
 index bb74b06ca..7830edb54 100644
 --- a/src/datastruct/main.zig
@@ -763,9 +887,18 @@ index 16d3b32c6..c50273fe6 100644
 +    try testing.expectEqual(65, delivered);
 +}
 diff --git a/src/terminal/search/Thread.zig b/src/terminal/search/Thread.zig
-index 0b7813219..4466484b5 100644
+index 0b7813219..ca3a3575c 100644
 --- a/src/terminal/search/Thread.zig
 +++ b/src/terminal/search/Thread.zig
+@@ -16,7 +16,7 @@ const Mutex = std.Io.Mutex;
+ const global = @import("../../global.zig");
+ const xev = global.xev;
+ const internal_os = @import("../../os/main.zig");
+-const BlockingQueue = @import("../../datastruct/main.zig").BlockingQueue;
++const OverflowQueue = @import("../../datastruct/main.zig").OverflowQueue;
+ const MessageData = @import("../../datastruct/main.zig").MessageData;
+ const point = @import("../point.zig");
+ const FlattenedHighlight = @import("../highlight.zig").Flattened;
 @@ -61,6 +61,9 @@ wakeup_c: xev.Completion = .{},
  stop: xev.Async,
  stop_c: xev.Completion = .{},
@@ -785,6 +918,36 @@ index 0b7813219..4466484b5 100644
      // Call child function so we can use errors...
      self.threadMain_() catch |err| {
          // In the future, we should expose this on the thread struct.
+@@ -521,7 +526,7 @@ pub const Options = struct {
+ pub const EventCallback = *const fn (event: Event, userdata: ?*anyopaque) void;
+ 
+ /// The type used for sending messages to the thread.
+-pub const Mailbox = BlockingQueue(Message, 64);
++pub const Mailbox = OverflowQueue(Message, 64);
+ 
+ /// The messages that can be sent to the thread.
+ pub const Message = union(enum) {
+@@ -536,6 +541,20 @@ pub const Message = union(enum) {
+ 
+     /// Select a search result.
+     select: ScreenSearch.Select,
++
++    /// See OverflowQueue.
++    pub fn replaces(self: Message, older: Message) bool {
++        return self == .change_needle and older == .change_needle;
++    }
++
++    /// See OverflowQueue. No search message carries terminal input.
++    pub fn inputSize(_: Message) usize {
++        return 0;
++    }
++
++    pub fn deinit(self: Message) void {
++        if (self == .change_needle) self.change_needle.deinit();
++    }
+ };
+ 
+ /// Events that can be emitted from the search thread. The caller
 diff --git a/src/termio/Termio.zig b/src/termio/Termio.zig
 index 824c16c47..47ef3d076 100644
 --- a/src/termio/Termio.zig
