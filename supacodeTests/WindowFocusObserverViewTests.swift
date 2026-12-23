@@ -118,7 +118,8 @@ private struct RebuiltView: View {
   var body: some View {
     Text("terminal")
       .background(
-        WindowFocusObserverView { observer, activity in
+        WindowFocusObserverView { [weak model] observer, activity in
+          guard let model else { return }
           if !model.observers.contains(observer) { model.observers.append(observer) }
           if model.arbiter.accepts(reportFrom: observer) { model.accepted.append(activity) }
         }
