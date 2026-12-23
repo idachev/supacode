@@ -763,6 +763,19 @@ helper's stderr is dropped because it may quote it.
   route the flip through the gate (`startHold` + `applyHoldGate`), never `isPressed = isDown`.
 - If upstream brings back its own hold delay, keep one of the two, not both.
 
+## Ghostty Patches Against A Stuck Renderer
+
+On 2026-12-22 one terminal's renderer thread got stuck in CoreVideo, the main thread waited for it
+without a limit, and the whole app froze. Upstream Supacode has no such patches; the fork carries
+them in `patches/ghostty/`, and `scripts/build-ghostty.sh` applies them.
+
+| Patch | What it does | When it goes |
+| --- | --- | --- |
+| `renderer-display-link-main-thread.patch` | The unchanged diff of [ghostty-org/ghostty#14691](https://github.com/ghostty-org/ghostty/pull/14691) (`81598385d608`): the display link is started, stopped and moved to another display only on the main thread, so it cannot collide with CoreVideo's own stop and start | With the next upstream merge that brings Ghostty 1.4.0 (or any Ghostty that contains `81598385d608`) |
+
+The first patch needs `ghostty_surface_free` to run on the main thread
+(`GhosttySurfaceView.closeSurface` does that) and a main queue that keeps running.
+
 ## Machine-Local Makefile Overrides (`Local.mk`)
 
 The `Makefile` includes an optional, gitignored `Local.mk` from the repository root
