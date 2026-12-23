@@ -550,7 +550,7 @@ index bb74b06ca..7830edb54 100644
  pub const WasmPagePool = @import("wasm_page_pool.zig").WasmPagePool;
 diff --git a/src/datastruct/overflow_queue.zig b/src/datastruct/overflow_queue.zig
 new file mode 100644
-index 000000000..05810a373
+index 000000000..bd2597e48
 --- /dev/null
 +++ b/src/datastruct/overflow_queue.zig
 @@ -0,0 +1,234 @@
@@ -562,8 +562,8 @@ index 000000000..05810a373
 +
 +/// A blocking queue with a second way to send. `push` can wait for a free
 +/// slot. `send` never waits: what does not fit goes to an overflow list.
-+/// The main thread uses `send`, and so does any thread the main thread joins,
-+/// so that a stuck receiver cannot block it.
++/// The main thread uses `send`, so that a stuck receiver cannot block it. The
++/// search thread does too, because the main thread joins it when a search ends.
 +///
 +/// Messages of one sending thread arrive in order. T must have:
 +///   - `replaces(self, older) bool`: only the last such message matters
