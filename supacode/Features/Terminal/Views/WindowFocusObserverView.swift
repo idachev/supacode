@@ -8,6 +8,23 @@ struct WindowActivityState: Equatable {
   static let inactive = Self(isKeyWindow: false, isVisible: false)
 }
 
+/// Decides whose report counts when a view rebuild overlaps two observers.
+/// SwiftUI mounts the new one before it removes the old, so the old one's
+/// "no window" arrives last and would hide a terminal that is on screen.
+@MainActor
+struct WindowActivityArbiter {
+  private weak var mounted: NSView?
+
+  /// Records a mounted observer; refuses an unmounted one that was replaced.
+  mutating func accepts(reportFrom observer: NSView) -> Bool {
+    if observer.window != nil {
+      mounted = observer
+      return true
+    }
+    return mounted == nil || mounted === observer
+  }
+}
+
 /// Fresh reads of the observed window's activity, so consumers never resolve
 /// against `NSApp.keyWindow` (which can be another window, e.g. the palette).
 /// Wired by exactly one `WindowFocusObserverView`.
@@ -15,14 +32,18 @@ struct WindowActivityState: Equatable {
 final class WindowActivityReader {
   fileprivate weak var view: WindowFocusObserverNSView?
 
-  var current: WindowActivityState? { view?.currentActivity }
+  /// Nil while no observer is in a window: unknown, never "hidden".
+  var current: (observer: NSView, activity: WindowActivityState)? {
+    guard let view, let activity = view.currentActivity else { return nil }
+    return (view, activity)
+  }
 
   nonisolated deinit {}
 }
 
 struct WindowFocusObserverView: NSViewRepresentable {
   var reader: WindowActivityReader?
-  let onWindowActivityChanged: (WindowActivityState) -> Void
+  let onWindowActivityChanged: (NSView, WindowActivityState) -> Void
 
   func makeNSView(context: Context) -> WindowFocusObserverNSView {
     let view = WindowFocusObserverNSView()
@@ -38,7 +59,7 @@ struct WindowFocusObserverView: NSViewRepresentable {
 }
 
 final class WindowFocusObserverNSView: NSView {
-  var onWindowActivityChanged: (WindowActivityState) -> Void = { _ in }
+  var onWindowActivityChanged: (NSView, WindowActivityState) -> Void = { _, _ in }
   private var observers: [NSObjectProtocol] = []
   private var appActivationObserver: NSObjectProtocol?
   private weak var observedWindow: NSWindow?
@@ -107,7 +128,7 @@ final class WindowFocusObserverNSView: NSView {
     let activity = activityState
     guard force || activity != lastEmittedActivity else { return }
     lastEmittedActivity = activity
-    onWindowActivityChanged(activity)
+    onWindowActivityChanged(self, activity)
   }
 
   private func clearObservers() {

@@ -88,7 +88,7 @@ struct RemoteClientWindowRoot: View {
         RemoteClientWindowView(store: model.store, session: model.session, ghostty: ghostty)
           .background {
             // Key or not decides whether a waiting tab it shows posts a notification (ИВ2).
-            WindowFocusObserverView { activity in
+            WindowFocusObserverView { _, activity in
               model.store.send(.windowKeyChanged(activity.isKeyWindow))
             }
             RemoteClientWindowAnchor { window in

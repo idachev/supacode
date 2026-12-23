@@ -66,6 +66,7 @@ final class WorktreeContentHost {
   @ObservationIgnored private(set) var isWorktreeSelected = false
   private var lastWindowIsKey: Bool?
   private var lastWindowIsVisible: Bool?
+  @ObservationIgnored private var windowActivityArbiter = WindowActivityArbiter()
   @ObservationIgnored private var lastReportedTaskStatus: WorktreeTaskStatus?
   @ObservationIgnored private var lastTabProgressDisplays: [TabID: TerminalTabProgressDisplay?] = [:]
   /// Contents the user explicitly closed; consumed when the close completes so
@@ -636,6 +637,15 @@ final class WorktreeContentHost {
   }
 
   // MARK: - Focus + occlusion.
+
+  /// A window observer's report; one replaced by a view rebuild is ignored.
+  func syncFocus(observer: NSView, activity: WindowActivityState) {
+    guard windowActivityArbiter.accepts(reportFrom: observer) else {
+      Self.logger.debug("Ignored window activity from a replaced observer")
+      return
+    }
+    syncFocus(windowIsKey: activity.isKeyWindow, windowIsVisible: activity.isVisible)
+  }
 
   func syncFocus(windowIsKey: Bool, windowIsVisible: Bool) {
     if lastWindowIsKey != windowIsKey || lastWindowIsVisible != windowIsVisible {

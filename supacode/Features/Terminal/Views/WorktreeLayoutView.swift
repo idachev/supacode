@@ -16,7 +16,6 @@ struct WorktreeLayoutView: View {
   let forceAutoFocus: Bool
   var isLifecycleBusy = false
   let newTerminal: FocusedAction<Void>
-  @State private var windowActivity = WindowActivityState.inactive
   @State private var windowActivityReader = WindowActivityReader()
   // Reading `\.colorScheme` invalidates this body when the window appearance
   // flips (terminal-driven Light/Dark), so the unfocused-split overlay retints.
@@ -66,9 +65,8 @@ struct WorktreeLayoutView: View {
       }
     }
     .background(
-      WindowFocusObserverView(reader: windowActivityReader) { activity in
-        windowActivity = activity
-        host?.syncFocus(windowIsKey: activity.isKeyWindow, windowIsVisible: activity.isVisible)
+      WindowFocusObserverView(reader: windowActivityReader) { observer, activity in
+        host?.syncFocus(observer: observer, activity: activity)
       }
     )
     .onAppear {
@@ -120,8 +118,9 @@ struct WorktreeLayoutView: View {
   private func syncResolvedWindowActivity() {
     // The observed window is authoritative; `NSApp.keyWindow` can be another
     // window entirely (e.g. the command palette panel).
-    let activity = windowActivityReader.current ?? windowActivity
-    host?.syncFocus(windowIsKey: activity.isKeyWindow, windowIsVisible: activity.isVisible)
+    // Not in a window yet means unknown: the observer reports once it attaches.
+    guard let (observer, activity) = windowActivityReader.current else { return }
+    host?.syncFocus(observer: observer, activity: activity)
   }
 }
 
