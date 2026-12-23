@@ -780,9 +780,9 @@ The first patch needs `ghostty_surface_free` to run on the main thread
 What the overflow list keeps: only the newest focus, visibility, size, display and search match,
 every font grid and config, and everything written to the terminal (typed input, pastes, clipboard
 replies) until 1 MiB is held. The write that crosses 1 MiB is kept whole; after it new writes are
-dropped until the list is empty again. The log lines are in the subsystem `com.mitchellh.ghostty`: `queue is full,
-holding messages`, `held messages are delivered`, `dropping input, receiver is stuck`, `thread did
-not end in time` and `surface left behind`.
+dropped until the list is empty again. The log lines are in the subsystem `com.mitchellh.ghostty`:
+`queue is full, holding messages`, `held messages are delivered`, `dropping input, receiver is
+stuck`, `thread did not end in time` and `surface left behind`.
 
 `scripts/build-ghostty.sh` undoes the patches last to first, and resets all patched files when a
 killed build left them patched. What such a reset throws away is saved first in

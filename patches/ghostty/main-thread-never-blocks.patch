@@ -14,7 +14,7 @@ index b484484a5..dc89285fa 100644
  /// never goes true again. This can be used by surfaces to determine
  /// if they are the first surface.
 diff --git a/src/Surface.zig b/src/Surface.zig
-index 75d4c7b0f..c618527dc 100644
+index 75d4c7b0f..97eedeebe 100644
 --- a/src/Surface.zig
 +++ b/src/Surface.zig
 @@ -17,6 +17,7 @@ pub const Message = apprt.surface.Message;
@@ -171,23 +171,27 @@ index 75d4c7b0f..c618527dc 100644
      self.queueIo(.{ .inspector = false }, .unlocked);
  
      // Deinit the inspector
-@@ -1470,6 +1520,15 @@ fn searchCallback(event: terminal.search.Thread.Event, ud: ?*anyopaque) void {
+@@ -1470,6 +1520,19 @@ fn searchCallback(event: terminal.search.Thread.Event, ud: ?*anyopaque) void {
      };
  }
  
-+/// Send a search result to the main thread, from the search thread. Gives up
-+/// once the main thread waits for this thread: it then empties no mailbox.
++/// Send a search result to the main thread, from the search thread. Does not
++/// wait once the main thread waits for this thread: it then empties no mailbox.
 +fn pushSearchResult(self: *Surface, msg: Message) void {
-+    const retry: App.Mailbox.Queue.Timeout = .{ .ns = 50 * std.time.ns_per_ms };
-+    while (self.surfaceMailbox().push(msg, retry) == 0) {
-+        if (self.search.?.stopping.load(.acquire)) return;
++    while (true) {
++        const stopping = self.search.?.stopping.load(.acquire);
++        const sent = self.surfaceMailbox().push(
++            msg,
++            if (stopping) .instant else .{ .ns = 50 * std.time.ns_per_ms },
++        );
++        if (sent > 0 or stopping) return;
 +    }
 +}
 +
  fn searchCallback_(
      self: *Surface,
      event: terminal.search.Thread.Event,
-@@ -1485,13 +1544,12 @@ fn searchCallback_(
+@@ -1485,13 +1548,12 @@ fn searchCallback_(
              const matches = try alloc.dupe(terminal.highlight.Flattened, matches_unowned);
              for (matches) |*m| m.* = try m.clone(alloc);
  
@@ -202,7 +206,7 @@ index 75d4c7b0f..c618527dc 100644
              );
              try self.renderer_thread.wakeup.notify();
          },
-@@ -1504,71 +1562,52 @@ fn searchCallback_(
+@@ -1504,71 +1566,52 @@ fn searchCallback_(
                  const alloc = arena.allocator();
                  const match = try sel.highlight.clone(alloc);
  
@@ -283,7 +287,7 @@ index 75d4c7b0f..c618527dc 100644
          },
  
          // Unhandled, so far.
-@@ -1853,7 +1892,7 @@ pub fn updateConfig(
+@@ -1853,7 +1896,7 @@ pub fn updateConfig(
      termio_config_ptr.* = try termio.Termio.DerivedConfig.init(self.alloc, config);
      errdefer termio_config_ptr.deinit();
  
@@ -292,7 +296,7 @@ index 75d4c7b0f..c618527dc 100644
      self.queueIo(.{
          .change_config = .{
              .alloc = self.alloc,
-@@ -2525,14 +2564,14 @@ pub fn setFontSize(self: *Surface, size: font.face.DesiredSize) !void {
+@@ -2525,14 +2568,14 @@ pub fn setFontSize(self: *Surface, size: font.face.DesiredSize) !void {
  
      // Notify our render thread of the new font stack. The renderer
      // MUST accept the new font grid and deref the old.
@@ -309,7 +313,7 @@ index 75d4c7b0f..c618527dc 100644
  
      // Once we've sent the key we can replace our key
      self.font_grid_key = font_grid_key;
-@@ -2609,10 +2648,9 @@ fn resize(self: *Surface, size: rendererpkg.ScreenSize) !void {
+@@ -2609,10 +2652,9 @@ fn resize(self: *Surface, size: rendererpkg.ScreenSize) !void {
      self.queueIo(.{ .resize = self.size }, .unlocked);
  
      // Mail the render thread so it updates its padding and screen size.
@@ -321,7 +325,7 @@ index 75d4c7b0f..c618527dc 100644
      );
      self.queueRender() catch |err| {
          log.warn("failed to notify renderer of resize err={}", .{err});
-@@ -3427,9 +3465,9 @@ pub fn occlusionCallback(self: *Surface, visible: bool) !void {
+@@ -3427,9 +3469,9 @@ pub fn occlusionCallback(self: *Surface, visible: bool) !void {
          } }, .unlocked);
      }
  
@@ -333,7 +337,7 @@ index 75d4c7b0f..c618527dc 100644
  
      try self.queueRender();
  }
-@@ -3448,9 +3486,9 @@ pub fn focusCallback(self: *Surface, focused: bool) !void {
+@@ -3448,9 +3490,9 @@ pub fn focusCallback(self: *Surface, focused: bool) !void {
      self.focused = focused;
  
      // Notify our render thread of the new state
@@ -345,7 +349,7 @@ index 75d4c7b0f..c618527dc 100644
  
      if (!focused) unfocused: {
          // If we lost focus and we have a keypress, then we want to send a key
-@@ -5100,26 +5138,24 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5100,26 +5142,24 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
                  break :search;
              }
  
@@ -374,7 +378,7 @@ index 75d4c7b0f..c618527dc 100644
              );
              s.state.wakeup.notify() catch {};
          },
-@@ -5721,7 +5757,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5721,7 +5761,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
              .main => @panic("crash binding action, crashing intentionally"),
  
              .render => {
@@ -383,7 +387,7 @@ index 75d4c7b0f..c618527dc 100644
                  self.queueRender() catch |err| {
                      // Not a big deal if this fails.
                      log.warn("failed to notify renderer of crash message err={}", .{err});
-@@ -6297,12 +6333,11 @@ fn completeClipboardPaste(
+@@ -6297,12 +6337,11 @@ fn completeClipboardPaste(
          self.alloc.free(v);
      };
  
@@ -401,7 +405,7 @@ index 75d4c7b0f..c618527dc 100644
  }
  
  /// Send a Kitty clipboard-protocol paste event when mode 5522 is enabled.
-@@ -6699,3 +6734,65 @@ test "promptClickRelativeRow" {
+@@ -6699,3 +6738,65 @@ test "promptClickRelativeRow" {
          try testing.expectEqual(case.expected, promptClickRelativeRow(&pages, prompt, click));
      }
  }

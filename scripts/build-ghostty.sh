@@ -98,10 +98,10 @@ save_ghostty_file() {
   local file="$1" backup="$2" status=0
   : >> "${backup}" || return 1
   if git -C "${ghostty_dir}" cat-file -e "HEAD:${file}" 2>/dev/null; then
-    git -C "${ghostty_dir}" diff --no-ext-diff --no-color HEAD -- "${file}" >> "${backup}"
+    git -C "${ghostty_dir}" diff --no-ext-diff --no-color --binary HEAD -- "${file}" >> "${backup}"
   elif [ -e "${ghostty_dir}/${file}" ]; then
     # --no-index exits with 1 when the files differ, which they always do here.
-    git -C "${ghostty_dir}" diff --no-ext-diff --no-color --no-index -- /dev/null "${file}" >> "${backup}" || status=$?
+    git -C "${ghostty_dir}" diff --no-ext-diff --no-color --binary --no-index -- /dev/null "${file}" >> "${backup}" || status=$?
     [ "${status}" -eq 1 ]
   fi
 }
