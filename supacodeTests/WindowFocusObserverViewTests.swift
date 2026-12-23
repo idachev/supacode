@@ -22,6 +22,7 @@ struct WindowFocusObserverViewTests {
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
     hostingView.layoutSubtreeIfNeeded()
 
+    #expect(model.observers.count == 2, "the view was not rebuilt")
     #expect(model.accepted.last == Self.shown)
   }
 
@@ -50,38 +51,38 @@ struct WindowFocusObserverViewTests {
     #expect(reader.current == nil)
   }
 
-  @Test func theOutgoingObserverIsRefusedWhenItLeavesLast() {
+  @Test func leavingCountsOnlyWhenNoOtherObserverIsMounted() {
     let window = ShownWindow()
-    let (outgoing, incoming) = (NSView(), NSView())
-    var arbiter = WindowActivityArbiter()
-    window.contentView?.addSubview(outgoing)
-    let first = arbiter.accepts(reportFrom: outgoing)
-    window.contentView?.addSubview(incoming)
-    let takeover = arbiter.accepts(reportFrom: incoming)
-    let lateWhileMounted = arbiter.accepts(reportFrom: outgoing)
-    outgoing.removeFromSuperview()
-    let leaving = arbiter.accepts(reportFrom: outgoing)
+    let observers = [NSView(), NSView(), NSView()]
+    let arbiter = WindowActivityArbiter()
+    for observer in observers {
+      window.contentView?.addSubview(observer)
+      #expect(arbiter.accepts(reportFrom: observer))
+    }
+    #expect(arbiter.accepts(reportFrom: observers[0]), "a late report from the oldest")
 
-    #expect(first)
-    #expect(takeover)
-    #expect(!lateWhileMounted)
-    #expect(!leaving)
+    observers[0].removeFromSuperview()
+    #expect(!arbiter.accepts(reportFrom: observers[0]))
+    observers[2].removeFromSuperview()
+    #expect(!arbiter.accepts(reportFrom: observers[2]))
+    observers[1].removeFromSuperview()
+    #expect(arbiter.accepts(reportFrom: observers[1]))
   }
 
-  @Test func theIncomingObserverTakesOverWhenTheOutgoingLeavesFirst() {
-    let window = ShownWindow()
-    let (outgoing, incoming) = (NSView(), NSView())
-    var arbiter = WindowActivityArbiter()
-    window.contentView?.addSubview(outgoing)
-    let first = arbiter.accepts(reportFrom: outgoing)
-    outgoing.removeFromSuperview()
-    let leaving = arbiter.accepts(reportFrom: outgoing)
-    window.contentView?.addSubview(incoming)
-    let takeover = arbiter.accepts(reportFrom: incoming)
+  @Test func aReplacedObserverCountsAgainInAnotherWindow() {
+    let (first, second) = (ShownWindow(), ShownWindow())
+    let (moved, replacement) = (NSView(), NSView())
+    let arbiter = WindowActivityArbiter()
+    first.contentView?.addSubview(moved)
+    #expect(arbiter.accepts(reportFrom: moved))
+    first.contentView?.addSubview(replacement)
+    #expect(arbiter.accepts(reportFrom: replacement))
 
-    #expect(first)
-    #expect(leaving)
-    #expect(takeover)
+    second.contentView?.addSubview(moved)
+    #expect(arbiter.accepts(reportFrom: moved))
+    replacement.removeFromSuperview()
+
+    #expect(!arbiter.accepts(reportFrom: replacement))
   }
 }
 
@@ -104,7 +105,8 @@ private final class ShownWindow: NSWindow {
 @Observable
 private final class RebuiltModel {
   var generation = 0
-  @ObservationIgnored var arbiter = WindowActivityArbiter()
+  @ObservationIgnored let arbiter = WindowActivityArbiter()
+  @ObservationIgnored var observers: [NSView] = []
   @ObservationIgnored var accepted: [WindowActivityState] = []
 
   nonisolated deinit {}
@@ -117,6 +119,7 @@ private struct RebuiltView: View {
     Text("terminal")
       .background(
         WindowFocusObserverView { observer, activity in
+          if !model.observers.contains(observer) { model.observers.append(observer) }
           if model.arbiter.accepts(reportFrom: observer) { model.accepted.append(activity) }
         }
       )

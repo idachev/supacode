@@ -66,7 +66,7 @@ final class WorktreeContentHost {
   @ObservationIgnored private(set) var isWorktreeSelected = false
   private var lastWindowIsKey: Bool?
   private var lastWindowIsVisible: Bool?
-  @ObservationIgnored private var windowActivityArbiter = WindowActivityArbiter()
+  private let windowActivityArbiter = WindowActivityArbiter()
   @ObservationIgnored private var lastReportedTaskStatus: WorktreeTaskStatus?
   @ObservationIgnored private var lastTabProgressDisplays: [TabID: TerminalTabProgressDisplay?] = [:]
   /// Contents the user explicitly closed; consumed when the close completes so

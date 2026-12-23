@@ -8,23 +8,24 @@ struct WindowActivityState: Equatable {
   static let inactive = Self(isKeyWindow: false, isVisible: false)
 }
 
-/// Decides whose report counts when a view rebuild overlaps two observers.
+/// Decides whether a report counts when a view rebuild overlaps observers.
 /// SwiftUI mounts the new one before it removes the old, so the old one's
 /// "no window" arrives last and would hide a terminal that is on screen.
 @MainActor
-struct WindowActivityArbiter {
-  private weak var current: NSView?
-  private weak var replaced: NSView?
+final class WindowActivityArbiter {
+  private let mounted = NSHashTable<NSView>.weakObjects()
 
-  /// The newest mounted observer takes over; one it replaced never comes back
-  /// while the newer one is mounted.
-  mutating func accepts(reportFrom observer: NSView) -> Bool {
-    if observer === current { return true }
-    if observer === replaced, current?.window != nil { return false }
-    guard observer.window != nil else { return current == nil }
-    replaced = current
-    current = observer
-    return true
+  nonisolated deinit {}
+
+  /// "No window" counts only once no other observer is in a window, so the
+  /// order the observers come and go in does not matter.
+  func accepts(reportFrom observer: NSView) -> Bool {
+    guard observer.window == nil else {
+      mounted.add(observer)
+      return true
+    }
+    mounted.remove(observer)
+    return mounted.allObjects.allSatisfy { $0.window == nil }
   }
 }
 
