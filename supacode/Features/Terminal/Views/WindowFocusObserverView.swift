@@ -13,15 +13,18 @@ struct WindowActivityState: Equatable {
 /// "no window" arrives last and would hide a terminal that is on screen.
 @MainActor
 struct WindowActivityArbiter {
-  private weak var mounted: NSView?
+  private weak var current: NSView?
+  private weak var replaced: NSView?
 
-  /// Records a mounted observer; refuses an unmounted one that was replaced.
+  /// The newest mounted observer takes over; one it replaced never comes back
+  /// while the newer one is mounted.
   mutating func accepts(reportFrom observer: NSView) -> Bool {
-    if observer.window != nil {
-      mounted = observer
-      return true
-    }
-    return mounted == nil || mounted === observer
+    if observer === current { return true }
+    if observer === replaced, current?.window != nil { return false }
+    guard observer.window != nil else { return current == nil }
+    replaced = current
+    current = observer
+    return true
   }
 }
 
