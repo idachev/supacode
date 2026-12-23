@@ -96,6 +96,7 @@ ghostty_patch_files() {
 # Fails when it could not be written.
 save_ghostty_file() {
   local file="$1" backup="$2" status=0
+  : >> "${backup}" || return 1
   if git -C "${ghostty_dir}" cat-file -e "HEAD:${file}" 2>/dev/null; then
     git -C "${ghostty_dir}" diff --no-ext-diff --no-color HEAD -- "${file}" >> "${backup}"
   elif [ -e "${ghostty_dir}/${file}" ]; then
@@ -105,35 +106,38 @@ save_ghostty_file() {
   fi
 }
 
-# Reset every file the patches touch back to the pinned SHA, and remove the files
-# they add. All patches at once, because several of them touch the same file.
-# What is thrown away can hold a local edit, so it is saved first; without that
-# backup the file stays as it is and this fails.
-# Reads the file list line by line (bash 3.2 compatible) so a path with spaces
-# stays intact.
+# Put one patched file back to the pinned SHA, or remove it when a patch added
+# it. It can hold a local edit, so without a saved backup it stays as it is.
+discard_ghostty_file() {
+  local file="$1" backup="$2"
+  if ! save_ghostty_file "${file}" "${backup}"; then
+    echo "error: could not save ${file} to ${backup}, leaving it as it is." >&2
+    return 1
+  fi
+  if git -C "${ghostty_dir}" cat-file -e "HEAD:${file}" 2>/dev/null; then
+    git -C "${ghostty_dir}" checkout -- "${file}" 2>/dev/null || true
+  else
+    rm -f "${ghostty_dir}/${file}"
+  fi
+}
+
+# Discard the state of every file the patches touch. All patches at once, because
+# several of them touch the same file. Reads the file list line by line (bash 3.2
+# compatible) so a path with spaces stays intact.
 reset_ghostty_patch_files() {
-  local patch f discarded
+  local patch f backup
   mkdir -p "${ghostty_build_root}"
-  discarded="${ghostty_build_root}/discarded-$(date +%Y%m%d-%H%M%S)-$$.patch"
+  backup="${ghostty_build_root}/discarded-$(date +%Y%m%d-%H%M%S)-$$.patch"
   for patch in "${ghostty_patches_dir}"/*.patch; do
     [ -e "${patch}" ] || continue
     while IFS= read -r f; do
-      [ -n "${f}" ] || continue
-      if ! save_ghostty_file "${f}" "${discarded}"; then
-        echo "error: could not save ${f} to ${discarded}, leaving it as it is." >&2
-        return 1
-      fi
-      if git -C "${ghostty_dir}" cat-file -e "HEAD:${f}" 2>/dev/null; then
-        git -C "${ghostty_dir}" checkout -- "${f}" 2>/dev/null || true
-      else
-        rm -f "${ghostty_dir}/${f}"
-      fi
+      [ -z "${f}" ] || discard_ghostty_file "${f}" "${backup}" || return 1
     done < <(ghostty_patch_files "${patch}")
   done
-  if [ -s "${discarded}" ]; then
-    echo "warning: reset the patched files in ${ghostty_submodule_path}, the old state is in ${discarded}" >&2
+  if [ -s "${backup}" ]; then
+    echo "warning: reset the patched files in ${ghostty_submodule_path}, the old state is in ${backup}" >&2
   else
-    rm -f "${discarded}"
+    rm -f "${backup}"
   fi
 }
 

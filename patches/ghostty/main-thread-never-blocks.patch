@@ -14,7 +14,7 @@ index b484484a5..dc89285fa 100644
  /// never goes true again. This can be used by surfaces to determine
  /// if they are the first surface.
 diff --git a/src/Surface.zig b/src/Surface.zig
-index 75d4c7b0f..5a3196c9c 100644
+index 75d4c7b0f..c618527dc 100644
 --- a/src/Surface.zig
 +++ b/src/Surface.zig
 @@ -17,6 +17,7 @@ pub const Message = apprt.surface.Message;
@@ -25,7 +25,21 @@ index 75d4c7b0f..5a3196c9c 100644
  const assert = @import("quirks.zig").inlineAssert;
  const Allocator = std.mem.Allocator;
  const ArenaAllocator = std.heap.ArenaAllocator;
-@@ -135,6 +136,10 @@ io: termio.Termio,
+@@ -61,6 +62,13 @@ const min_resize_height_cells: u32 = 10;
+ /// given time. `activate_key_table` calls after this are ignored.
+ const max_active_key_tables = 8;
+ 
++/// How long closing a surface waits for its threads, all of them together.
++/// The GTK apprt frees the surface no matter what, so it has to wait.
++const close_limit: std.Io.Timeout = if (build_config.app_runtime == .gtk)
++    .none
++else
++    .{ .duration = .{ .raw = .fromSeconds(2), .clock = .awake } };
++
+ /// Unique ID used to identify this surface for IPC purposes. It is
+ /// exposed to the commands running in surfaces as the environment variable
+ /// GHOSTTY_SURFACE_ID. It must not be zero as zero is used to incicate a null
+@@ -135,6 +143,10 @@ io: termio.Termio,
  io_thread: termio.Thread,
  io_thr: std.Thread,
  
@@ -36,7 +50,7 @@ index 75d4c7b0f..5a3196c9c 100644
  /// Terminal inspector
  inspector: ?*inspectorpkg.Inspector = null,
  
-@@ -211,7 +216,12 @@ const Search = struct {
+@@ -211,7 +223,12 @@ const Search = struct {
      state: terminal.search.Thread,
      thread: std.Thread,
  
@@ -49,7 +63,7 @@ index 75d4c7b0f..5a3196c9c 100644
          // Notify the thread to stop
          self.state.stop.notify() catch |err| log.err(
              "error notifying search thread to stop, may stall err={}",
-@@ -800,21 +810,13 @@ pub fn init(
+@@ -800,21 +817,13 @@ pub fn init(
  }
  
  pub fn deinit(self: *Surface) void {
@@ -78,19 +92,14 @@ index 75d4c7b0f..5a3196c9c 100644
      }
  
      // We need to deinit AFTER everything is stopped, since there are
-@@ -846,6 +848,53 @@ pub fn deinit(self: *Surface) void {
+@@ -846,6 +855,48 @@ pub fn deinit(self: *Surface) void {
      log.info("surface closed id={x}", .{self.id});
  }
  
 +/// Stop and join our threads. Returns false if one is still running at the
-+/// limit, which is for all of them together.
++/// limit.
 +fn stopThreads(self: *Surface) bool {
-+    // The GTK apprt frees the surface no matter what, so it has to wait.
-+    const limit: std.Io.Timeout = if (comptime build_config.app_runtime == .gtk)
-+        .none
-+    else
-+        .{ .duration = .{ .raw = .fromSeconds(2), .clock = .awake } };
-+    const deadline = limit.toDeadline(global.io());
++    const deadline = close_limit.toDeadline(global.io());
 +
 +    // Ask every thread, even after one did not end.
 +    var ended = true;
@@ -132,7 +141,7 @@ index 75d4c7b0f..5a3196c9c 100644
  /// Close this surface. This will trigger the runtime to start the
  /// close process, which should ultimately deinitialize this surface.
  pub fn close(self: *Surface) void {
-@@ -919,7 +968,7 @@ pub fn activateInspector(self: *Surface) !void {
+@@ -919,7 +970,7 @@ pub fn activateInspector(self: *Surface) !void {
      }
  
      // Notify our components we have an inspector active
@@ -141,7 +150,7 @@ index 75d4c7b0f..5a3196c9c 100644
      self.queueIo(.{ .inspector = true }, .unlocked);
  }
  
-@@ -927,10 +976,9 @@ pub fn activateInspector(self: *Surface) !void {
+@@ -927,10 +978,9 @@ pub fn activateInspector(self: *Surface) !void {
  /// the renderer exports. See `renderer.Health` and the renderer's
  /// `presentation_health` state for the semantics.
  pub fn reportPresentationHealth(self: *Surface, health: rendererpkg.Health) void {
@@ -153,7 +162,7 @@ index 75d4c7b0f..5a3196c9c 100644
      );
      self.renderer_thread.wakeup.notify() catch |err|
          log.warn("failed to wake up renderer err={}", .{err});
-@@ -949,7 +997,7 @@ pub fn deactivateInspector(self: *Surface) void {
+@@ -949,7 +999,7 @@ pub fn deactivateInspector(self: *Surface) void {
      }
  
      // Notify our components we have deactivated inspector
@@ -162,7 +171,7 @@ index 75d4c7b0f..5a3196c9c 100644
      self.queueIo(.{ .inspector = false }, .unlocked);
  
      // Deinit the inspector
-@@ -1470,6 +1518,15 @@ fn searchCallback(event: terminal.search.Thread.Event, ud: ?*anyopaque) void {
+@@ -1470,6 +1520,15 @@ fn searchCallback(event: terminal.search.Thread.Event, ud: ?*anyopaque) void {
      };
  }
  
@@ -178,7 +187,7 @@ index 75d4c7b0f..5a3196c9c 100644
  fn searchCallback_(
      self: *Surface,
      event: terminal.search.Thread.Event,
-@@ -1485,13 +1542,12 @@ fn searchCallback_(
+@@ -1485,13 +1544,12 @@ fn searchCallback_(
              const matches = try alloc.dupe(terminal.highlight.Flattened, matches_unowned);
              for (matches) |*m| m.* = try m.clone(alloc);
  
@@ -193,7 +202,7 @@ index 75d4c7b0f..5a3196c9c 100644
              );
              try self.renderer_thread.wakeup.notify();
          },
-@@ -1504,71 +1560,52 @@ fn searchCallback_(
+@@ -1504,71 +1562,52 @@ fn searchCallback_(
                  const alloc = arena.allocator();
                  const match = try sel.highlight.clone(alloc);
  
@@ -274,7 +283,7 @@ index 75d4c7b0f..5a3196c9c 100644
          },
  
          // Unhandled, so far.
-@@ -1853,7 +1890,7 @@ pub fn updateConfig(
+@@ -1853,7 +1892,7 @@ pub fn updateConfig(
      termio_config_ptr.* = try termio.Termio.DerivedConfig.init(self.alloc, config);
      errdefer termio_config_ptr.deinit();
  
@@ -283,7 +292,7 @@ index 75d4c7b0f..5a3196c9c 100644
      self.queueIo(.{
          .change_config = .{
              .alloc = self.alloc,
-@@ -2525,14 +2562,14 @@ pub fn setFontSize(self: *Surface, size: font.face.DesiredSize) !void {
+@@ -2525,14 +2564,14 @@ pub fn setFontSize(self: *Surface, size: font.face.DesiredSize) !void {
  
      // Notify our render thread of the new font stack. The renderer
      // MUST accept the new font grid and deref the old.
@@ -300,7 +309,7 @@ index 75d4c7b0f..5a3196c9c 100644
  
      // Once we've sent the key we can replace our key
      self.font_grid_key = font_grid_key;
-@@ -2609,10 +2646,9 @@ fn resize(self: *Surface, size: rendererpkg.ScreenSize) !void {
+@@ -2609,10 +2648,9 @@ fn resize(self: *Surface, size: rendererpkg.ScreenSize) !void {
      self.queueIo(.{ .resize = self.size }, .unlocked);
  
      // Mail the render thread so it updates its padding and screen size.
@@ -312,7 +321,7 @@ index 75d4c7b0f..5a3196c9c 100644
      );
      self.queueRender() catch |err| {
          log.warn("failed to notify renderer of resize err={}", .{err});
-@@ -3427,9 +3463,9 @@ pub fn occlusionCallback(self: *Surface, visible: bool) !void {
+@@ -3427,9 +3465,9 @@ pub fn occlusionCallback(self: *Surface, visible: bool) !void {
          } }, .unlocked);
      }
  
@@ -324,7 +333,7 @@ index 75d4c7b0f..5a3196c9c 100644
  
      try self.queueRender();
  }
-@@ -3448,9 +3484,9 @@ pub fn focusCallback(self: *Surface, focused: bool) !void {
+@@ -3448,9 +3486,9 @@ pub fn focusCallback(self: *Surface, focused: bool) !void {
      self.focused = focused;
  
      // Notify our render thread of the new state
@@ -336,7 +345,7 @@ index 75d4c7b0f..5a3196c9c 100644
  
      if (!focused) unfocused: {
          // If we lost focus and we have a keypress, then we want to send a key
-@@ -5100,26 +5136,24 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5100,26 +5138,24 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
                  break :search;
              }
  
@@ -365,7 +374,7 @@ index 75d4c7b0f..5a3196c9c 100644
              );
              s.state.wakeup.notify() catch {};
          },
-@@ -5721,7 +5755,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5721,7 +5757,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
              .main => @panic("crash binding action, crashing intentionally"),
  
              .render => {
@@ -374,7 +383,7 @@ index 75d4c7b0f..5a3196c9c 100644
                  self.queueRender() catch |err| {
                      // Not a big deal if this fails.
                      log.warn("failed to notify renderer of crash message err={}", .{err});
-@@ -6297,12 +6331,11 @@ fn completeClipboardPaste(
+@@ -6297,12 +6333,11 @@ fn completeClipboardPaste(
          self.alloc.free(v);
      };
  
@@ -392,7 +401,7 @@ index 75d4c7b0f..5a3196c9c 100644
  }
  
  /// Send a Kitty clipboard-protocol paste event when mode 5522 is enabled.
-@@ -6699,3 +6732,65 @@ test "promptClickRelativeRow" {
+@@ -6699,3 +6734,65 @@ test "promptClickRelativeRow" {
          try testing.expectEqual(case.expected, promptClickRelativeRow(&pages, prompt, click));
      }
  }
@@ -537,10 +546,10 @@ index bb74b06ca..7830edb54 100644
  pub const WasmPagePool = @import("wasm_page_pool.zig").WasmPagePool;
 diff --git a/src/datastruct/overflow_queue.zig b/src/datastruct/overflow_queue.zig
 new file mode 100644
-index 000000000..654ec0bce
+index 000000000..05810a373
 --- /dev/null
 +++ b/src/datastruct/overflow_queue.zig
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,234 @@
 +const std = @import("std");
 +const Allocator = std.mem.Allocator;
 +const BlockingQueue = @import("blocking_queue.zig").BlockingQueue;
@@ -602,21 +611,11 @@ index 000000000..654ec0bce
 +
 +            if (self.held.first == null and self.queue.push(io, value, .instant) > 0) return;
 +
-+            const input = value.inputSize();
-+            if (input > 0 and (self.dropping_input or self.held_input >= max_held_input)) {
-+                if (!self.dropping_input) log.warn(
-+                    "dropping input, receiver is stuck message={s} held={}",
-+                    .{ @typeName(T), self.held_input },
-+                );
-+                self.dropping_input = true;
-+                value.deinit();
-+                return;
-+            }
++            if (self.rejectsInput(value)) return value.deinit();
 +
 +            const new = self.alloc.create(Held) catch {
 +                log.err("out of memory, message lost message={s}", .{@typeName(T)});
-+                value.deinit();
-+                return;
++                return value.deinit();
 +            };
 +            new.* = .{ .value = value };
 +
@@ -624,19 +623,9 @@ index 000000000..654ec0bce
 +                "queue is full, holding messages message={s}",
 +                .{@typeName(T)},
 +            );
-+
-+            // The new message goes last, not in the place of the old one, so
-+            // that it stays behind everything sent before it.
-+            var it = self.held.last;
-+            while (it) |node| : (it = node.prev) {
-+                const older: *Held = @fieldParentPtr("node", node);
-+                if (!value.replaces(older.value)) continue;
-+                self.held.remove(node);
-+                self.free(node);
-+                break;
-+            }
++            self.removeReplaced(value);
 +            self.held.append(&new.node);
-+            self.held_input += input;
++            self.held_input += value.inputSize();
 +        }
 +
 +        /// The next message, the queue first and then the list. The lock is
@@ -658,6 +647,32 @@ index 000000000..654ec0bce
 +                log.warn("held messages are delivered message={s}", .{@typeName(T)});
 +            }
 +            return value;
++        }
++
++        fn rejectsInput(self: *Self, value: T) bool {
++            if (value.inputSize() == 0) return false;
++            if (self.dropping_input) return true;
++            if (self.held_input < max_held_input) return false;
++
++            log.warn(
++                "dropping input, receiver is stuck message={s} held={}",
++                .{ @typeName(T), self.held_input },
++            );
++            self.dropping_input = true;
++            return true;
++        }
++
++        /// The new message then goes last, not in the place of the old one,
++        /// so that it stays behind everything sent before it.
++        fn removeReplaced(self: *Self, value: T) void {
++            var it = self.held.last;
++            while (it) |node| : (it = node.prev) {
++                const older: *Held = @fieldParentPtr("node", node);
++                if (!value.replaces(older.value)) continue;
++                self.held.remove(node);
++                self.free(node);
++                return;
++            }
 +        }
 +
 +        fn free(self: *Self, node: *std.DoublyLinkedList.Node) void {
@@ -887,7 +902,7 @@ index 16d3b32c6..c50273fe6 100644
 +    try testing.expectEqual(65, delivered);
 +}
 diff --git a/src/terminal/search/Thread.zig b/src/terminal/search/Thread.zig
-index 0b7813219..ca3a3575c 100644
+index 0b7813219..d52fd5aa3 100644
 --- a/src/terminal/search/Thread.zig
 +++ b/src/terminal/search/Thread.zig
 @@ -16,7 +16,7 @@ const Mutex = std.Io.Mutex;
@@ -932,9 +947,9 @@ index 0b7813219..ca3a3575c 100644
      /// Select a search result.
      select: ScreenSearch.Select,
 +
-+    /// See OverflowQueue.
-+    pub fn replaces(self: Message, older: Message) bool {
-+        return self == .change_needle and older == .change_needle;
++    /// See OverflowQueue. A select belongs to the needle before it.
++    pub fn replaces(_: Message, _: Message) bool {
++        return false;
 +    }
 +
 +    /// See OverflowQueue. No search message carries terminal input.
