@@ -772,9 +772,36 @@ them in `patches/ghostty/`, and `scripts/build-ghostty.sh` applies them.
 | Patch | What it does | When it goes |
 | --- | --- | --- |
 | `renderer-display-link-main-thread.patch` | The unchanged diff of [ghostty-org/ghostty#14691](https://github.com/ghostty-org/ghostty/pull/14691) (`81598385d608`): the display link is started, stopped and moved to another display only on the main thread, so it cannot collide with CoreVideo's own stop and start | With the next upstream merge that brings Ghostty 1.4.0 (or any Ghostty that contains `81598385d608`) |
+| `main-thread-never-blocks.patch` | Contains any other stuck thread. The main thread sends to a terminal's renderer and IO threads without waiting: what does not fit in the 64 slots goes to an overflow list. Closing a surface waits at most 2 s for its threads; then the surface is left in memory on purpose | Only when Ghostty itself stops waiting for its threads on the main thread. Refresh it on a Ghostty bump |
 
 The first patch needs `ghostty_surface_free` to run on the main thread
 (`GhosttySurfaceView.closeSurface` does that) and a main queue that keeps running.
+
+What the overflow list keeps: only the newest focus, visibility, size, display and search match,
+every font grid and config, and everything written to the terminal (typed input, pastes, clipboard
+replies) until 1 MiB is held. The write that crosses 1 MiB is kept whole; after it new writes are
+dropped until the list is empty again. The log lines are in the subsystem `com.mitchellh.ghostty`: `queue is full,
+holding messages`, `held messages are delivered`, `dropping input, receiver is stuck`, `thread did
+not end in time` and `surface left behind`.
+
+`scripts/build-ghostty.sh` undoes the patches last to first, and resets all patched files when a
+killed build left them patched. What such a reset throws away is saved first in
+`.build/ghostty/discarded-<time>.patch`.
+
+To run Ghostty's own Zig tests, use a clone, so that a build cannot revert the patches under you:
+
+```bash
+git clone --shared ThirdParty/ghostty /tmp/ghostty-test
+```
+
+Apply `patches/ghostty/*.patch` there in name order, and run from the clone (`$REPO` is this repo):
+
+```bash
+DEVELOPER_DIR="$("$REPO/scripts/select-developer-dir.sh")" "$(cd "$REPO" && mise which zig)" build test -Dtest-filter="OverflowQueue" --cache-dir "$REPO/.build/ghostty/.zig-cache" --global-cache-dir "$REPO/.build/ghostty/.zig-global-cache" --summary all
+```
+
+Without `-Dtest-filter` the whole suite runs, in about 8 minutes. A test that logs with `log.err`
+counts as failed there.
 
 ## Machine-Local Makefile Overrides (`Local.mk`)
 

@@ -86,64 +86,84 @@ ensure_ghostty_checkout() {
   fi
 }
 
-# Apply our out-of-tree patches to the submodule working tree. Idempotent: a
-# patch that already applies in reverse is treated as present. Fails loudly if
-# a patch no longer applies (e.g. after an upstream bump) so it's never silently
-# skipped. The submodule's committed SHA is untouched; `revert_ghostty_patches`
-# restores a pristine working tree on exit.
 # Repo-relative paths a patch touches. Parses the patch itself, not the tree, so
 # it works even when the working tree is dirty.
 ghostty_patch_files() {
   git -C "${ghostty_dir}" apply --numstat "$1" 2>/dev/null | awk '{ print $3 }'
 }
 
-# Reset just the files a patch touches back to the pinned SHA. Reads the file
-# list line by line (bash 3.2 compatible) so a path with spaces stays intact.
+# Reset every file the patches touch back to the pinned SHA, and remove the files
+# they add. All patches at once, because several of them touch the same file.
+# What is thrown away can hold a local edit, so it is saved first.
+# Reads the file list line by line (bash 3.2 compatible) so a path with spaces
+# stays intact.
 reset_ghostty_patch_files() {
-  local f
-  local files=()
-  while IFS= read -r f; do
-    [ -n "${f}" ] && files+=("${f}")
-  done < <(ghostty_patch_files "$1")
-  [ "${#files[@]}" -eq 0 ] || git -C "${ghostty_dir}" checkout -- "${files[@]}" 2>/dev/null || true
+  local patch f discarded
+  mkdir -p "${ghostty_build_root}"
+  discarded="${ghostty_build_root}/discarded-$(date +%Y%m%d-%H%M%S)-$$.patch"
+  for patch in "${ghostty_patches_dir}"/*.patch; do
+    [ -e "${patch}" ] || continue
+    while IFS= read -r f; do
+      [ -n "${f}" ] || continue
+      if git -C "${ghostty_dir}" cat-file -e "HEAD:${f}" 2>/dev/null; then
+        git -C "${ghostty_dir}" diff --no-ext-diff --no-color HEAD -- "${f}" >> "${discarded}" || true
+        git -C "${ghostty_dir}" checkout -- "${f}" 2>/dev/null || true
+      elif [ -e "${ghostty_dir}/${f}" ]; then
+        git -C "${ghostty_dir}" diff --no-ext-diff --no-color --no-index -- /dev/null "${f}" >> "${discarded}" || true
+        rm -f "${ghostty_dir}/${f}"
+      fi
+    done < <(ghostty_patch_files "${patch}")
+  done
+  if [ -s "${discarded}" ]; then
+    echo "warning: reset the patched files in ${ghostty_submodule_path}, the old state is in ${discarded}" >&2
+  else
+    rm -f "${discarded}"
+  fi
 }
 
-apply_ghostty_patches() {
-  [ -d "${ghostty_patches_dir}" ] || return 0
+# Apply the patches in name order. On a failure `failed_ghostty_patch` names the
+# patch and the ones before it stay applied.
+try_apply_ghostty_patches() {
   local patch
   for patch in "${ghostty_patches_dir}"/*.patch; do
     [ -e "${patch}" ] || continue
-    if git -C "${ghostty_dir}" apply --reverse --check "${patch}" 2>/dev/null; then
-      continue # already fully applied
-    fi
-    if ! git -C "${ghostty_dir}" apply --check "${patch}" 2>/dev/null; then
-      # Neither pristine nor cleanly applied: most likely a prior build was killed
-      # (SIGKILL / power loss) mid-apply and left the patched files dirty. Reset
-      # just those files to the pinned SHA and retry before blaming an upstream bump.
-      reset_ghostty_patch_files "${patch}"
-      if ! git -C "${ghostty_dir}" apply --check "${patch}" 2>/dev/null; then
-        echo "error: ${patch} does not apply cleanly to ${ghostty_submodule_path}." >&2
-        echo "       The submodule may have been bumped (refresh the patch), or a" >&2
-        echo "       previous build left it dirty: git -C ${ghostty_submodule_path} checkout . && retry." >&2
-        exit 1
-      fi
-    fi
-    git -C "${ghostty_dir}" apply "${patch}"
+    failed_ghostty_patch="${patch}"
+    git -C "${ghostty_dir}" apply "${patch}" 2>/dev/null || return 1
   done
 }
 
+# Apply our out-of-tree patches to the submodule working tree. Fails loudly if a
+# patch no longer applies (e.g. after an upstream bump) so it's never silently
+# skipped. The submodule's committed SHA is untouched; `revert_ghostty_patches`
+# restores a pristine working tree on exit.
+apply_ghostty_patches() {
+  [ -d "${ghostty_patches_dir}" ] || return 0
+  try_apply_ghostty_patches && return 0
+  # Most likely a prior build was killed (SIGKILL / power loss) and left the tree
+  # patched, wholly or in part. Start again from the pinned files before blaming
+  # an upstream bump.
+  reset_ghostty_patch_files
+  try_apply_ghostty_patches && return 0
+  echo "error: ${failed_ghostty_patch} does not apply cleanly to ${ghostty_submodule_path}." >&2
+  echo "       The submodule may have been bumped (refresh the patch), or a" >&2
+  echo "       previous build left it dirty: git -C ${ghostty_submodule_path} checkout . && retry." >&2
+  exit 1
+}
+
+# Undo the patches last to first: a later patch can touch the lines around an
+# earlier one. If one does not reverse (e.g. a partially applied tree), reset the
+# patched files instead, which also keeps `set -e` from aborting the trap.
 revert_ghostty_patches() {
   [ -d "${ghostty_patches_dir}" ] || return 0
   local patch
+  local patches=()
   for patch in "${ghostty_patches_dir}"/*.patch; do
-    [ -e "${patch}" ] || continue
-    # Prefer a clean reverse-apply; fall back to resetting just the patched files.
-    # The fallback also guards against `set -e` aborting the trap mid-revert if the
-    # reverse-apply fails (e.g. a partially-applied tree).
-    if git -C "${ghostty_dir}" apply --reverse --check "${patch}" 2>/dev/null; then
-      git -C "${ghostty_dir}" apply --reverse "${patch}" 2>/dev/null || reset_ghostty_patch_files "${patch}"
-    else
-      reset_ghostty_patch_files "${patch}"
+    [ -e "${patch}" ] && patches=("${patch}" ${patches[@]+"${patches[@]}"})
+  done
+  for patch in ${patches[@]+"${patches[@]}"}; do
+    if ! git -C "${ghostty_dir}" apply --reverse "${patch}" 2>/dev/null; then
+      reset_ghostty_patch_files
+      return 0
     fi
   done
 }

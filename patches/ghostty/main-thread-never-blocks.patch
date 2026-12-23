@@ -1,0 +1,923 @@
+diff --git a/src/App.zig b/src/App.zig
+index b484484a5..dc89285fa 100644
+--- a/src/App.zig
++++ b/src/App.zig
+@@ -68,6 +68,10 @@ last_notification_digest: u64 = 0,
+ /// to the app-level config and as a default for new surfaces.
+ config_conditional_state: configpkg.ConditionalState,
+ 
++/// Surfaces left behind with a running thread. That thread uses the app, so
++/// with any of them the app must not be freed.
++abandoned_surfaces: usize = 0,
++
+ /// Set to false once we've created at least one surface. This
+ /// never goes true again. This can be used by surfaces to determine
+ /// if they are the first surface.
+diff --git a/src/Surface.zig b/src/Surface.zig
+index 75d4c7b0f..4acb34ede 100644
+--- a/src/Surface.zig
++++ b/src/Surface.zig
+@@ -17,6 +17,7 @@ pub const Message = apprt.surface.Message;
+ 
+ const std = @import("std");
+ const builtin = @import("builtin");
++const build_config = @import("build_config.zig");
+ const assert = @import("quirks.zig").inlineAssert;
+ const Allocator = std.mem.Allocator;
+ const ArenaAllocator = std.heap.ArenaAllocator;
+@@ -135,6 +136,10 @@ io: termio.Termio,
+ io_thread: termio.Thread,
+ io_thr: std.Thread,
+ 
++/// Set when deinit had to leave this surface behind because one of its
++/// threads did not end. Its memory must then never be freed.
++abandoned: bool = false,
++
+ /// Terminal inspector
+ inspector: ?*inspectorpkg.Inspector = null,
+ 
+@@ -800,21 +805,13 @@ pub fn init(
+ }
+ 
+ pub fn deinit(self: *Surface) void {
+-    // Stop search thread
+-    if (self.search) |*s| s.deinit();
+-
+-    // Stop rendering thread
+-    {
+-        self.renderer_thread.stop.notify() catch |err|
+-            log.err("error notifying renderer thread to stop, may stall err={}", .{err});
+-        self.renderer_thr.join();
+-    }
+-
+-    // Stop our IO thread
+-    {
+-        self.io_thread.stop.notify() catch |err|
+-            log.err("error notifying io thread to stop, may stall err={}", .{err});
+-        self.io_thr.join();
++    if (!self.stopThreads()) {
++        // The threads use this surface, our font grid and the app's render
++        // device. Freeing any of it under them would crash.
++        self.abandoned = true;
++        self.app.abandoned_surfaces += 1;
++        log.warn("surface left behind, a thread did not end id={x}", .{self.id});
++        return;
+     }
+ 
+     // We need to deinit AFTER everything is stopped, since there are
+@@ -846,6 +843,52 @@ pub fn deinit(self: *Surface) void {
+     log.info("surface closed id={x}", .{self.id});
+ }
+ 
++/// Stop and join our threads. Returns false if one is still running at the
++/// limit, which is for all of them together.
++fn stopThreads(self: *Surface) bool {
++    // The GTK apprt frees the surface no matter what, so it has to wait.
++    const limit: std.Io.Timeout = if (comptime build_config.app_runtime == .gtk)
++        .none
++    else
++        .{ .duration = .{ .raw = .fromSeconds(2), .clock = .awake } };
++    const deadline = limit.toDeadline(global.io());
++
++    // Ask every thread, even after one did not end.
++    var ended = true;
++    if (self.search) |*s| {
++        if (stopThread(&s.state, s.thread, "search", deadline))
++            s.state.deinit()
++        else
++            ended = false;
++    }
++    if (!stopThread(&self.renderer_thread, self.renderer_thr, "renderer", deadline)) ended = false;
++    if (!stopThread(&self.io_thread, self.io_thr, "io", deadline)) ended = false;
++    return ended;
++}
++
++fn stopThread(
++    state: anytype,
++    thread: std.Thread,
++    comptime name: []const u8,
++    deadline: std.Io.Timeout,
++) bool {
++    state.stop.notify() catch |err|
++        log.err("error notifying " ++ name ++ " thread to stop, may stall err={}", .{err});
++
++    while (!state.done.isSet()) {
++        state.done.waitTimeout(global.io(), deadline) catch {
++            // This can also be a spurious wakeup.
++            const left = deadline.toDurationFromNow(global.io()) orelse continue;
++            if (left.raw.nanoseconds > 0) continue;
++            log.warn("thread did not end in time thread={s}", .{name});
++            return false;
++        };
++    }
++
++    thread.join();
++    return true;
++}
++
+ /// Close this surface. This will trigger the runtime to start the
+ /// close process, which should ultimately deinitialize this surface.
+ pub fn close(self: *Surface) void {
+@@ -919,7 +962,7 @@ pub fn activateInspector(self: *Surface) !void {
+     }
+ 
+     // Notify our components we have an inspector active
+-    _ = self.renderer_thread.mailbox.push(global.io(), .{ .inspector = true }, .{ .forever = {} });
++    self.renderer_thread.mailbox.send(global.io(), .{ .inspector = true });
+     self.queueIo(.{ .inspector = true }, .unlocked);
+ }
+ 
+@@ -927,10 +970,9 @@ pub fn activateInspector(self: *Surface) !void {
+ /// the renderer exports. See `renderer.Health` and the renderer's
+ /// `presentation_health` state for the semantics.
+ pub fn reportPresentationHealth(self: *Surface, health: rendererpkg.Health) void {
+-    _ = self.renderer_thread.mailbox.push(
++    self.renderer_thread.mailbox.send(
+         global.io(),
+         .{ .presentation_health = health },
+-        .forever,
+     );
+     self.renderer_thread.wakeup.notify() catch |err|
+         log.warn("failed to wake up renderer err={}", .{err});
+@@ -949,7 +991,7 @@ pub fn deactivateInspector(self: *Surface) void {
+     }
+ 
+     // Notify our components we have deactivated inspector
+-    _ = self.renderer_thread.mailbox.push(global.io(), .{ .inspector = false }, .{ .forever = {} });
++    self.renderer_thread.mailbox.send(global.io(), .{ .inspector = false });
+     self.queueIo(.{ .inspector = false }, .unlocked);
+ 
+     // Deinit the inspector
+@@ -1485,13 +1527,12 @@ fn searchCallback_(
+             const matches = try alloc.dupe(terminal.highlight.Flattened, matches_unowned);
+             for (matches) |*m| m.* = try m.clone(alloc);
+ 
+-            _ = self.renderer_thread.mailbox.push(
++            self.renderer_thread.mailbox.send(
+                 global.io(),
+                 .{ .search_viewport_matches = .{
+                     .arena = arena,
+                     .matches = matches,
+                 } },
+-                .forever,
+             );
+             try self.renderer_thread.wakeup.notify();
+         },
+@@ -1504,13 +1545,12 @@ fn searchCallback_(
+                 const alloc = arena.allocator();
+                 const match = try sel.highlight.clone(alloc);
+ 
+-                _ = self.renderer_thread.mailbox.push(
++                self.renderer_thread.mailbox.send(
+                     global.io(),
+                     .{ .search_selected_match = .{
+                         .arena = arena,
+                         .match = match,
+                     } },
+-                    .forever,
+                 );
+ 
+                 // Send the selected index to the surface mailbox
+@@ -1520,10 +1560,9 @@ fn searchCallback_(
+                 );
+             } else {
+                 // Reset our selected match
+-                _ = self.renderer_thread.mailbox.push(
++                self.renderer_thread.mailbox.send(
+                     global.io(),
+                     .{ .search_selected_match = null },
+-                    .forever,
+                 );
+ 
+                 // Reset the selected index
+@@ -1545,18 +1584,16 @@ fn searchCallback_(
+ 
+         // When we quit, tell our renderer to reset any search state.
+         .quit => {
+-            _ = self.renderer_thread.mailbox.push(
++            self.renderer_thread.mailbox.send(
+                 global.io(),
+                 .{ .search_selected_match = null },
+-                .forever,
+             );
+-            _ = self.renderer_thread.mailbox.push(
++            self.renderer_thread.mailbox.send(
+                 global.io(),
+                 .{ .search_viewport_matches = .{
+                     .arena = .init(self.alloc),
+                     .matches = &.{},
+                 } },
+-                .forever,
+             );
+             try self.renderer_thread.wakeup.notify();
+ 
+@@ -1853,7 +1890,7 @@ pub fn updateConfig(
+     termio_config_ptr.* = try termio.Termio.DerivedConfig.init(self.alloc, config);
+     errdefer termio_config_ptr.deinit();
+ 
+-    _ = self.renderer_thread.mailbox.push(global.io(), renderer_message, .{ .forever = {} });
++    self.renderer_thread.mailbox.send(global.io(), renderer_message);
+     self.queueIo(.{
+         .change_config = .{
+             .alloc = self.alloc,
+@@ -2525,14 +2562,14 @@ pub fn setFontSize(self: *Surface, size: font.face.DesiredSize) !void {
+ 
+     // Notify our render thread of the new font stack. The renderer
+     // MUST accept the new font grid and deref the old.
+-    _ = self.renderer_thread.mailbox.push(global.io(), .{
++    self.renderer_thread.mailbox.send(global.io(), .{
+         .font_grid = .{
+             .grid = font_grid,
+             .set = &self.app.font_grid_set,
+             .old_key = self.font_grid_key,
+             .new_key = font_grid_key,
+         },
+-    }, .{ .forever = {} });
++    });
+ 
+     // Once we've sent the key we can replace our key
+     self.font_grid_key = font_grid_key;
+@@ -2609,10 +2646,9 @@ fn resize(self: *Surface, size: rendererpkg.ScreenSize) !void {
+     self.queueIo(.{ .resize = self.size }, .unlocked);
+ 
+     // Mail the render thread so it updates its padding and screen size.
+-    _ = self.renderer_thread.mailbox.push(
++    self.renderer_thread.mailbox.send(
+         global.io(),
+         .{ .resize = self.size },
+-        .forever,
+     );
+     self.queueRender() catch |err| {
+         log.warn("failed to notify renderer of resize err={}", .{err});
+@@ -3427,9 +3463,9 @@ pub fn occlusionCallback(self: *Surface, visible: bool) !void {
+         } }, .unlocked);
+     }
+ 
+-    _ = self.renderer_thread.mailbox.push(global.io(), .{
++    self.renderer_thread.mailbox.send(global.io(), .{
+         .visible = visible,
+-    }, .{ .forever = {} });
++    });
+ 
+     try self.queueRender();
+ }
+@@ -3448,9 +3484,9 @@ pub fn focusCallback(self: *Surface, focused: bool) !void {
+     self.focused = focused;
+ 
+     // Notify our render thread of the new state
+-    _ = self.renderer_thread.mailbox.push(global.io(), .{
++    self.renderer_thread.mailbox.send(global.io(), .{
+         .focus = focused,
+-    }, .{ .forever = {} });
++    });
+ 
+     if (!focused) unfocused: {
+         // If we lost focus and we have a keypress, then we want to send a key
+@@ -5721,7 +5757,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+             .main => @panic("crash binding action, crashing intentionally"),
+ 
+             .render => {
+-                _ = self.renderer_thread.mailbox.push(global.io(), .{ .crash = {} }, .{ .forever = {} });
++                self.renderer_thread.mailbox.send(global.io(), .{ .crash = {} });
+                 self.queueRender() catch |err| {
+                     // Not a big deal if this fails.
+                     log.warn("failed to notify renderer of crash message err={}", .{err});
+@@ -6297,12 +6333,11 @@ fn completeClipboardPaste(
+         self.alloc.free(v);
+     };
+ 
+-    for (vecs) |vec| if (vec.len > 0) {
+-        self.queueIo(try termio.Message.writeReq(
+-            self.alloc,
+-            vec,
+-        ), .unlocked);
+-    };
++    // One message, so that a paste is dropped whole or not at all.
++    self.queueIo(.{ .write_alloc = .{
++        .alloc = self.alloc,
++        .data = try std.mem.concat(self.alloc, u8, &vecs),
++    } }, .unlocked);
+ }
+ 
+ /// Send a Kitty clipboard-protocol paste event when mode 5522 is enabled.
+@@ -6699,3 +6734,47 @@ test "promptClickRelativeRow" {
+         try testing.expectEqual(case.expected, promptClickRelativeRow(&pages, prompt, click));
+     }
+ }
++
++test "deinit leaves a surface behind when its renderer thread is stuck" {
++    const testing = std.testing;
++    const io = testing.io;
++
++    var app: App = undefined;
++    app.abandoned_surfaces = 0;
++
++    const Stuck = struct {
++        fn threadMain(done: *std.Io.Event, unstick: *std.Io.Event) void {
++            defer done.set(testing.io);
++            unstick.waitUncancelable(testing.io);
++        }
++    };
++    var unstick: std.Io.Event = .unset;
++    var no_wait: std.Io.Event = .is_set;
++
++    // Everything deinit frees is undefined here, so freeing it would crash.
++    const surface = try testing.allocator.create(Surface);
++    defer testing.allocator.destroy(surface);
++    surface.app = &app;
++    surface.id = 1;
++    surface.search = null;
++    surface.abandoned = false;
++    surface.renderer_thread.done = .unset;
++    surface.renderer_thread.stop = try .init();
++    defer surface.renderer_thread.stop.deinit();
++    surface.io_thread.done = .unset;
++    surface.io_thread.stop = try .init();
++    defer surface.io_thread.stop.deinit();
++    surface.renderer_thr = try .spawn(.{}, Stuck.threadMain, .{ &surface.renderer_thread.done, &unstick });
++    defer surface.renderer_thr.join();
++    defer unstick.set(io);
++    surface.io_thr = try .spawn(.{}, Stuck.threadMain, .{ &surface.io_thread.done, &no_wait });
++    surface.io_thread.done.waitUncancelable(io);
++
++    const start: std.Io.Timestamp = .now(io, .awake);
++    surface.deinit();
++    const elapsed = start.durationTo(.now(io, .awake)).toMilliseconds();
++
++    try testing.expect(elapsed >= 1900 and elapsed < 10_000);
++    try testing.expect(surface.abandoned);
++    try testing.expectEqual(1, app.abandoned_surfaces);
++}
+diff --git a/src/apprt/embedded.zig b/src/apprt/embedded.zig
+index fb47c66f6..822e81e15 100644
+--- a/src/apprt/embedded.zig
++++ b/src/apprt/embedded.zig
+@@ -278,7 +278,9 @@ pub const App = struct {
+     fn newSurface(self: *App, opts: Surface.Options) !*Surface {
+         // Grab a surface allocation because we're going to need it.
+         var surface = try self.core_app.alloc.create(Surface);
+-        errdefer self.core_app.alloc.destroy(surface);
++        const abandoned = self.core_app.abandoned_surfaces;
++        errdefer if (self.core_app.abandoned_surfaces == abandoned)
++            self.core_app.alloc.destroy(surface);
+ 
+         // Create the surface
+         try surface.init(self, opts);
+@@ -290,6 +292,7 @@ pub const App = struct {
+     /// Close the given surface.
+     pub fn closeSurface(self: *App, surface: *Surface) void {
+         surface.deinit();
++        if (surface.core_surface.abandoned) return;
+         self.core_app.alloc.destroy(surface);
+     }
+ 
+@@ -1734,6 +1737,7 @@ pub const CAPI = struct {
+ 
+     export fn ghostty_app_free(v: *App) void {
+         const core_app = v.core_app;
++        if (core_app.abandoned_surfaces > 0) return;
+         v.terminate();
+         global.alloc().destroy(v);
+         core_app.destroy();
+@@ -2439,10 +2443,9 @@ pub const CAPI = struct {
+     const Darwin = struct {
+         export fn ghostty_surface_set_display_id(ptr: *Surface, display_id: u32) void {
+             const surface = &ptr.core_surface;
+-            _ = surface.renderer_thread.mailbox.push(
++            surface.renderer_thread.mailbox.send(
+                 global.io(),
+                 .{ .macos_display_id = display_id },
+-                .{ .forever = {} },
+             );
+             surface.renderer_thread.wakeup.notify() catch {};
+         }
+diff --git a/src/datastruct/main.zig b/src/datastruct/main.zig
+index bb74b06ca..7830edb54 100644
+--- a/src/datastruct/main.zig
++++ b/src/datastruct/main.zig
+@@ -5,6 +5,7 @@ const blocking_queue = @import("blocking_queue.zig");
+ const cache_table = @import("cache_table.zig");
+ const circ_buf = @import("circ_buf.zig");
+ const intrusive_linked_list = @import("intrusive_linked_list.zig");
++const overflow_queue = @import("overflow_queue.zig");
+ const split_tree = @import("split_tree.zig");
+ 
+ pub const BlockingQueue = blocking_queue.BlockingQueue;
+@@ -14,6 +15,7 @@ pub const ComptimeIntSet = @import("comptime_int_set.zig").ComptimeIntSet;
+ pub const IntrusiveDoublyLinkedList = intrusive_linked_list.DoublyLinkedList;
+ pub const LimitedAllocator = @import("limited_allocator.zig").LimitedAllocator;
+ pub const MessageData = @import("message_data.zig").MessageData;
++pub const OverflowQueue = overflow_queue.OverflowQueue;
+ pub const SplitTree = split_tree.SplitTree;
+ pub const UntouchedPool = @import("untouched_pool.zig").UntouchedPool;
+ pub const WasmPagePool = @import("wasm_page_pool.zig").WasmPagePool;
+diff --git a/src/datastruct/overflow_queue.zig b/src/datastruct/overflow_queue.zig
+new file mode 100644
+index 000000000..654ec0bce
+--- /dev/null
++++ b/src/datastruct/overflow_queue.zig
+@@ -0,0 +1,228 @@
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++const BlockingQueue = @import("blocking_queue.zig").BlockingQueue;
++
++const log = std.log.scoped(.overflow_queue);
++
++/// A blocking queue with a second way to send. `push` can wait for a free
++/// slot. `send` never waits: what does not fit goes to an overflow list.
++/// The main thread uses `send`, and so does any thread the main thread joins,
++/// so that a stuck receiver cannot block it.
++///
++/// Messages of one sending thread arrive in order. T must have:
++///   - `replaces(self, older) bool`: only the last such message matters
++///   - `inputSize(self) usize`: bytes of input that may be dropped, or zero
++///   - `deinit(self)`: frees a message that is not delivered
++pub fn OverflowQueue(comptime T: type, comptime capacity: usize) type {
++    return struct {
++        const Self = @This();
++        const Queue = BlockingQueue(T, capacity);
++        const Held = struct { node: std.DoublyLinkedList.Node = .{}, value: T };
++
++        /// No new input is held past this size. The message that crosses it
++        /// is kept whole.
++        pub const max_held_input = 1024 * 1024;
++
++        alloc: Allocator,
++        queue: Queue = .{},
++
++        /// Guards the fields below, and the order between queue and list.
++        mutex: std.Io.Mutex = .init,
++        held: std.DoublyLinkedList = .{},
++        held_input: usize = 0,
++
++        /// Set until the list is empty again: input with a hole in it could
++        /// run as a different command.
++        dropping_input: bool = false,
++
++        pub fn create(alloc: Allocator) Allocator.Error!*Self {
++            const self = try alloc.create(Self);
++            self.* = .{ .alloc = alloc };
++            return self;
++        }
++
++        /// Only safe once all senders and the receiver have quit.
++        pub fn destroy(self: *Self, alloc: Allocator) void {
++            while (self.held.popFirst()) |node| self.free(node);
++            alloc.destroy(self);
++        }
++
++        /// See BlockingQueue.push.
++        pub fn push(self: *Self, io: std.Io, value: T, timeout: Queue.Timeout) Queue.Size {
++            return self.queue.push(io, value, timeout);
++        }
++
++        /// Send without waiting for the receiver. Takes ownership of `value`.
++        pub fn send(self: *Self, io: std.Io, value: T) void {
++            self.mutex.lockUncancelable(io);
++            defer self.mutex.unlock(io);
++
++            if (self.held.first == null and self.queue.push(io, value, .instant) > 0) return;
++
++            const input = value.inputSize();
++            if (input > 0 and (self.dropping_input or self.held_input >= max_held_input)) {
++                if (!self.dropping_input) log.warn(
++                    "dropping input, receiver is stuck message={s} held={}",
++                    .{ @typeName(T), self.held_input },
++                );
++                self.dropping_input = true;
++                value.deinit();
++                return;
++            }
++
++            const new = self.alloc.create(Held) catch {
++                log.err("out of memory, message lost message={s}", .{@typeName(T)});
++                value.deinit();
++                return;
++            };
++            new.* = .{ .value = value };
++
++            if (self.held.first == null) log.warn(
++                "queue is full, holding messages message={s}",
++                .{@typeName(T)},
++            );
++
++            // The new message goes last, not in the place of the old one, so
++            // that it stays behind everything sent before it.
++            var it = self.held.last;
++            while (it) |node| : (it = node.prev) {
++                const older: *Held = @fieldParentPtr("node", node);
++                if (!value.replaces(older.value)) continue;
++                self.held.remove(node);
++                self.free(node);
++                break;
++            }
++            self.held.append(&new.node);
++            self.held_input += input;
++        }
++
++        /// The next message, the queue first and then the list. The lock is
++        /// not held once this returns, so a receiver that gets stuck in a
++        /// message does not block `send`.
++        pub fn pop(self: *Self, io: std.Io) ?T {
++            self.mutex.lockUncancelable(io);
++            defer self.mutex.unlock(io);
++
++            if (self.queue.pop(io)) |value| return value;
++
++            const node = self.held.popFirst() orelse return null;
++            const held: *Held = @fieldParentPtr("node", node);
++            const value = held.value;
++            self.alloc.destroy(held);
++            self.held_input -= value.inputSize();
++            if (self.held.first == null) {
++                self.dropping_input = false;
++                log.warn("held messages are delivered message={s}", .{@typeName(T)});
++            }
++            return value;
++        }
++
++        fn free(self: *Self, node: *std.DoublyLinkedList.Node) void {
++            const held: *Held = @fieldParentPtr("node", node);
++            held.value.deinit();
++            self.alloc.destroy(held);
++        }
++    };
++}
++
++const TestMessage = union(enum) {
++    resize: usize,
++    font_grid: usize,
++    input: []const u8,
++
++    pub fn replaces(self: TestMessage, older: TestMessage) bool {
++        return self == .resize and older == .resize;
++    }
++
++    pub fn inputSize(self: TestMessage) usize {
++        return if (self == .input) self.input.len else 0;
++    }
++
++    pub fn deinit(self: TestMessage) void {
++        if (self == .input) std.testing.allocator.free(self.input);
++    }
++};
++const TestQueue = OverflowQueue(TestMessage, 2);
++
++fn expectMessages(q: *TestQueue, expected: []const TestMessage) !void {
++    for (expected) |v| try std.testing.expectEqual(v, q.pop(std.testing.io).?);
++    try std.testing.expect(q.pop(std.testing.io) == null);
++}
++
++test "OverflowQueue keeps the order, the last resize and every font grid" {
++    const io = std.testing.io;
++    const q: *TestQueue = try .create(std.testing.allocator);
++    defer q.destroy(std.testing.allocator);
++
++    // The first two fill the queue. Nobody reads, and no send waits.
++    for (0..200) |i| {
++        q.send(io, .{ .resize = i });
++        if (i % 50 == 0) q.send(io, .{ .font_grid = i });
++    }
++    try expectMessages(q, &.{
++        .{ .resize = 0 },      .{ .font_grid = 0 },   .{ .font_grid = 50 },
++        .{ .font_grid = 100 }, .{ .font_grid = 150 }, .{ .resize = 199 },
++    });
++
++    // The list is empty again, so the queue is used again.
++    q.send(io, .{ .resize = 7 });
++    try std.testing.expect(q.held.first == null);
++    try expectMessages(q, &.{.{ .resize = 7 }});
++}
++
++test "OverflowQueue sends behind the list while it is not empty" {
++    const io = std.testing.io;
++    const q: *TestQueue = try .create(std.testing.allocator);
++    defer q.destroy(std.testing.allocator);
++
++    for (1..5) |i| q.send(io, .{ .font_grid = i });
++    try std.testing.expectEqual(1, q.pop(io).?.font_grid);
++    q.send(io, .{ .font_grid = 5 });
++    try expectMessages(q, &.{
++        .{ .font_grid = 2 }, .{ .font_grid = 3 }, .{ .font_grid = 4 }, .{ .font_grid = 5 },
++    });
++}
++
++test "OverflowQueue drops input past the limit until the list is empty" {
++    const io = std.testing.io;
++    const alloc = std.testing.allocator;
++    const q: *TestQueue = try .create(alloc);
++    defer q.destroy(alloc);
++
++    for (0..2) |i| q.send(io, .{ .font_grid = i });
++    q.send(io, .{ .input = try alloc.alloc(u8, TestQueue.max_held_input + 1) });
++    q.send(io, .{ .input = try alloc.dupe(u8, "a") });
++    try std.testing.expect(q.dropping_input);
++    q.send(io, .{ .font_grid = 2 });
++
++    for (0..2) |_| _ = q.pop(io).?;
++    q.pop(io).?.deinit();
++    q.send(io, .{ .input = try alloc.dupe(u8, "b") });
++    try expectMessages(q, &.{.{ .font_grid = 2 }});
++
++    q.send(io, .{ .input = try alloc.dupe(u8, "c") });
++    const c = q.pop(io).?;
++    defer c.deinit();
++    try std.testing.expectEqualStrings("c", c.input);
++}
++
++test "OverflowQueue keeps the order while the receiver reads" {
++    const io = std.testing.io;
++    const q: *TestQueue = try .create(std.testing.allocator);
++    defer q.destroy(std.testing.allocator);
++
++    const count = 20_000;
++    const sender: std.Thread = try .spawn(.{}, struct {
++        fn run(queue: *TestQueue) void {
++            for (0..count) |i| queue.send(std.testing.io, .{ .font_grid = i });
++        }
++    }.run, .{q});
++    defer sender.join();
++
++    var next: usize = 0;
++    while (next < count) {
++        const message = q.pop(io) orelse continue;
++        try std.testing.expectEqual(next, message.font_grid);
++        next += 1;
++    }
++}
+diff --git a/src/renderer/Thread.zig b/src/renderer/Thread.zig
+index 95e708344..f69393a9b 100644
+--- a/src/renderer/Thread.zig
++++ b/src/renderer/Thread.zig
+@@ -12,7 +12,7 @@ const rendererpkg = @import("../renderer.zig");
+ const apprt = @import("../apprt.zig");
+ const configpkg = @import("../config.zig");
+ const terminalpkg = @import("../terminal/main.zig");
+-const BlockingQueue = @import("../datastruct/main.zig").BlockingQueue;
++const OverflowQueue = @import("../datastruct/main.zig").OverflowQueue;
+ 
+ const Allocator = std.mem.Allocator;
+ const log = std.log.scoped(.renderer_thread);
+@@ -24,7 +24,7 @@ const CURSOR_BLINK_INTERVAL = 600;
+ /// The type used for sending messages to the IO thread. For now this is
+ /// hardcoded with a capacity. We can make this a comptime parameter in
+ /// the future if we want it configurable.
+-pub const Mailbox = BlockingQueue(rendererpkg.Message, 64);
++pub const Mailbox = OverflowQueue(rendererpkg.Message, 64);
+ 
+ /// Allocator used for some state
+ alloc: std.mem.Allocator,
+@@ -43,6 +43,9 @@ wakeup_c: xev.Completion = .{},
+ stop: xev.Async,
+ stop_c: xev.Completion = .{},
+ 
++/// Set when the thread is about to end, so that a waiter can give up.
++done: std.Io.Event = .unset,
++
+ /// The timer used for animations (custom shaders, Kitty graphics).
+ /// Normal rendering is driven by wakeup messages instead.
+ render_h: xev.Timer,
+@@ -190,6 +193,8 @@ pub fn deinit(self: *Thread) void {
+ 
+ /// The main entrypoint for the thread.
+ pub fn threadMain(self: *Thread) void {
++    defer self.done.set(global.io());
++
+     // Call child function so we can use errors...
+     self.threadMain_() catch |err| {
+         // In the future, we should expose this on the thread struct.
+diff --git a/src/renderer/generic.zig b/src/renderer/generic.zig
+index 2e01d9b66..62fde85af 100644
+--- a/src/renderer/generic.zig
++++ b/src/renderer/generic.zig
+@@ -2018,13 +2018,13 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+             // If our health value hasn't changed, then we do nothing. We don't
+             // do a cmpxchg here because strict atomicity isn't important.
+             if (self.health.load(.seq_cst) != health) {
+-                self.health.store(health, .seq_cst);
+-
+                 // Our health value changed, so we notify the surface so that it
+-                // can do something about it.
+-                _ = self.surface_mailbox.push(.{
++                // can do something about it. A sync draw calls this on the
++                // main thread, which is the one that empties this mailbox, so
++                // we can't wait. If it is full the next frame tries again.
++                if (self.surface_mailbox.push(.{
+                     .renderer_health = health,
+-                }, .{ .forever = {} });
++                }, .{ .instant = {} }) > 0) self.health.store(health, .seq_cst);
+             }
+ 
+             // Always release our semaphore. The swap chain is
+diff --git a/src/renderer/message.zig b/src/renderer/message.zig
+index 16d3b32c6..c50273fe6 100644
+--- a/src/renderer/message.zig
++++ b/src/renderer/message.zig
+@@ -111,7 +111,48 @@ pub const Message = union(enum) {
+                 v.alloc.destroy(v.thread);
+             },
+ 
++            .search_viewport_matches => |v| v.arena.deinit(),
++            .search_selected_match => |v_| if (v_) |v| v.arena.deinit(),
++
+             else => {},
+         }
+     }
++
++    /// See OverflowQueue.
++    pub fn replaces(self: Message, older: Message) bool {
++        return switch (self) {
++            .focus,
++            .visible,
++            .resize,
++            .macos_display_id,
++            .search_viewport_matches,
++            .search_selected_match,
++            => std.meta.activeTag(self) == older,
++            else => false,
++        };
++    }
++
++    /// See OverflowQueue. No renderer message carries input.
++    pub fn inputSize(_: Message) usize {
++        return 0;
++    }
+ };
++
++test "a newer search match replaces and frees the held one" {
++    const testing = std.testing;
++    const mailbox: *renderer.Thread.Mailbox = try .create(testing.allocator);
++    defer mailbox.destroy(testing.allocator);
++
++    for (0..200) |_| {
++        var arena: ArenaAllocator = .init(testing.allocator);
++        const matches = try arena.allocator().alloc(terminal.highlight.Flattened, 1);
++        mailbox.send(testing.io, .{ .search_viewport_matches = .{
++            .arena = arena,
++            .matches = matches,
++        } });
++    }
++
++    var delivered: usize = 0;
++    while (mailbox.pop(testing.io)) |msg| : (delivered += 1) msg.deinit();
++    try testing.expectEqual(65, delivered);
++}
+diff --git a/src/terminal/search/Thread.zig b/src/terminal/search/Thread.zig
+index 0b7813219..4466484b5 100644
+--- a/src/terminal/search/Thread.zig
++++ b/src/terminal/search/Thread.zig
+@@ -61,6 +61,9 @@ wakeup_c: xev.Completion = .{},
+ stop: xev.Async,
+ stop_c: xev.Completion = .{},
+ 
++/// Set when the thread is about to end, so that a waiter can give up.
++done: std.Io.Event = .unset,
++
+ /// The timer used for refreshing the terminal state to determine if
+ /// we have a stale active area, viewport, screen change, etc. This is
+ /// CPU intensive so we stop doing this under certain conditions.
+@@ -132,6 +135,8 @@ pub fn deinit(self: *Thread) void {
+ 
+ /// The main entrypoint for the thread.
+ pub fn threadMain(self: *Thread) void {
++    defer self.done.set(global.io());
++
+     // Call child function so we can use errors...
+     self.threadMain_() catch |err| {
+         // In the future, we should expose this on the thread struct.
+diff --git a/src/termio/Termio.zig b/src/termio/Termio.zig
+index 824c16c47..47ef3d076 100644
+--- a/src/termio/Termio.zig
++++ b/src/termio/Termio.zig
+@@ -439,10 +439,9 @@ pub fn queueMessage(
+     msg: termio.Message,
+     mutex: MutexState,
+ ) void {
+-    self.mailbox.send(msg, switch (mutex) {
+-        .locked => self.renderer_state.mutex,
+-        .unlocked => null,
+-    });
++    // This never waits, so a held lock does not have to be released.
++    _ = mutex;
++    self.mailbox.sendNoWait(msg);
+     self.mailbox.notify();
+ }
+ 
+diff --git a/src/termio/Thread.zig b/src/termio/Thread.zig
+index de268350b..909858089 100644
+--- a/src/termio/Thread.zig
++++ b/src/termio/Thread.zig
+@@ -56,6 +56,9 @@ wakeup_c: xev.Completion = .{},
+ stop: xev.Async,
+ stop_c: xev.Completion = .{},
+ 
++/// Set when the thread is about to end, so that a waiter can give up.
++done: std.Io.Event = .unset,
++
+ /// This is used for timer-based selection scrolling.
+ scroll: xev.Timer,
+ scroll_c: xev.Completion = .{},
+@@ -134,6 +137,8 @@ pub fn deinit(self: *Thread) void {
+ 
+ /// The main entrypoint for the thread.
+ pub fn threadMain(self: *Thread, io: *termio.Termio) void {
++    defer self.done.set(global.io());
++
+     // Call child function so we can use errors...
+     self.threadMain_(io) catch |err| {
+         log.warn("error in io thread err={}", .{err});
+diff --git a/src/termio/mailbox.zig b/src/termio/mailbox.zig
+index a053aaabe..4c260dbf2 100644
+--- a/src/termio/mailbox.zig
++++ b/src/termio/mailbox.zig
+@@ -4,7 +4,7 @@ const global = @import("../global.zig");
+ const xev = global.xev;
+ const renderer = @import("../renderer.zig");
+ const termio = @import("../termio.zig");
+-const BlockingQueue = @import("../datastruct/main.zig").BlockingQueue;
++const OverflowQueue = @import("../datastruct/main.zig").OverflowQueue;
+ 
+ const log = std.log.scoped(.io_writer);
+ 
+@@ -12,7 +12,7 @@ const log = std.log.scoped(.io_writer);
+ /// Typically used by a multi-threaded application. The capacity is
+ /// hardcoded to a value that empirically has made sense for Ghostty usage
+ /// but I'm open to changing it with good arguments.
+-const Queue = BlockingQueue(termio.Message, 64);
++const Queue = OverflowQueue(termio.Message, 64);
+ 
+ /// The location to where write-related messages are sent.
+ pub const Mailbox = union(enum) {
+@@ -97,6 +97,14 @@ pub const Mailbox = union(enum) {
+         }
+     }
+ 
++    /// Sends the given message without ever waiting for the writer thread.
++    /// This is for the main thread.
++    pub fn sendNoWait(self: *Mailbox, msg: termio.Message) void {
++        switch (self.*) {
++            .spsc => |*mb| mb.queue.send(global.io(), msg),
++        }
++    }
++
+     /// Notify that there are new messages. This may be a noop depending
+     /// on the writer type.
+     pub fn notify(self: *Mailbox) void {
+@@ -107,3 +115,28 @@ pub const Mailbox = union(enum) {
+         }
+     }
+ };
++
++test "sendNoWait returns when the writer thread does not read" {
++    const testing = std.testing;
++    var mailbox: Mailbox = try .initSPSC(testing.allocator);
++    defer mailbox.deinit(testing.allocator);
++
++    for (0..200) |i| {
++        mailbox.sendNoWait(.{ .focused = i % 2 == 0 });
++        mailbox.sendNoWait(try .writeReq(testing.allocator, @as([]const u8, "x" ** 100)));
++    }
++
++    // Every write is kept, and of the held focus changes only the last.
++    var writes: usize = 0;
++    var focused: ?bool = null;
++    while (mailbox.spsc.queue.pop(global.io())) |msg| {
++        defer msg.deinit();
++        switch (msg) {
++            .write_alloc => writes += 1,
++            .focused => |v| focused = v,
++            else => unreachable,
++        }
++    }
++    try testing.expectEqual(200, writes);
++    try testing.expectEqual(false, focused);
++}
+diff --git a/src/termio/message.zig b/src/termio/message.zig
+index 241687409..bfbcf33dc 100644
+--- a/src/termio/message.zig
++++ b/src/termio/message.zig
+@@ -131,6 +131,24 @@ pub const Message = union(enum) {
+         }
+     }
+ 
++    /// See OverflowQueue.
++    pub fn replaces(self: Message, older: Message) bool {
++        return switch (self) {
++            .resize, .focused => std.meta.activeTag(self) == older,
++            else => false,
++        };
++    }
++
++    /// See OverflowQueue.
++    pub fn inputSize(self: Message) usize {
++        return switch (self) {
++            .write_small => |v| @sizeOf(Message) + v.len,
++            .write_stable => |v| @sizeOf(Message) + v.len,
++            .write_alloc => |v| @sizeOf(Message) + v.data.len,
++            else => 0,
++        };
++    }
++
+     /// The types of size reports that we support.
+     pub const SizeReport = terminal.size_report.Style;
+ };
