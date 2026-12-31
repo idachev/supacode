@@ -91,8 +91,10 @@ nonisolated struct SpeechScreenMessageTests {
   }
 
   /// A command that says it started, never reads its input and ignores the polite signal.
+  /// It ends with the test process, so a crashed run leaves no loop behind.
   private static func deafCommand(_ file: URL) -> String {
-    "trap '' TERM; echo $$ > '\(file.path).new'; mv '\(file.path).new' '\(file.path)'; while :; do sleep 0.1; done"
+    "trap '' TERM; echo $$ > '\(file.path).new'; mv '\(file.path).new' '\(file.path)'; "
+      + "while kill -0 $PPID 2>/dev/null; do sleep 0.1; done"
   }
 
   @Test(.timeLimit(.minutes(2))) @MainActor func theMainActorStaysFreeWhileACommandDoesNotRead() async {
